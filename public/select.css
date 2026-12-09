@@ -28,6 +28,9 @@
   --l-mid: 70%;
   --l-high: 90%;
   --l-out: 80%;
+
+  /* 历史栏宽度：打开时书页向右让出的距离，与左栏同宽 */
+  --hist-w: clamp(300px, 24vw, 360px);
 }
 * { box-sizing: border-box; }
 html, body { height: 100%; }
@@ -46,6 +49,7 @@ body {
   gap: 4vw;
   height: 100vh;
   padding: 3.2vh 3.2vh 6.5vh 4.5vw;
+  transition: padding-left .62s cubic-bezier(.22,.61,.36,1), grid-template-columns .62s cubic-bezier(.22,.61,.36,1);
   background:
     radial-gradient(120% 90% at 100% 0%, var(--peach) 0%, rgba(244,221,200,0) 62%),
     linear-gradient(180deg, #faf6f0 0%, #f7f2ea 100%);
@@ -250,10 +254,178 @@ body {
 .bar .primary { padding: 6px 16px; font-size: 12.5px; }
 
 .tip {
-  position: fixed; left: 5vw; top: 1.3vh; font-size: 12px; color: #a49a8c;
+  position: fixed; left: calc(1.5vw + 54px); top: 2.5vh; font-size: 12px; color: #a49a8c;
   transition: opacity .5s; pointer-events: none;
 }
 .tip.hide { opacity: 0; }
+
+/* ---- 历史记录：左侧归档栏 + 书页右移 + 翻页 ---- */
+body.history-open .stage {
+  padding-left: calc(4.5vw + var(--hist-w));
+  grid-template-columns: minmax(0, 1fr) 0;
+}
+.rail { transition: opacity .32s ease, visibility .32s; }
+body.history-open .rail {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+body.history-open .bar {
+  opacity: 0;
+  pointer-events: none;
+}
+.bar { transition: opacity .32s ease; }
+
+.hist-toggle {
+  position: fixed;
+  left: 1.5vw;
+  top: 2.1vh;
+  z-index: 50;
+  width: 42px;
+  height: 42px;
+  display: grid;
+  place-items: center;
+  border: 1px solid rgba(0,0,0,.1);
+  border-radius: 50%;
+  background: rgba(255,252,248,.86);
+  color: #4b463e;
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+  box-shadow: 0 6px 18px rgba(90,70,50,.08);
+  transition: background-color .25s, color .25s, border-color .25s, transform .25s, box-shadow .25s;
+}
+.hist-toggle:hover { transform: translateY(-1px); box-shadow: 0 10px 24px rgba(90,70,50,.14); }
+.hist-toggle svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
+body.history-open .hist-toggle {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: #fff;
+  box-shadow: 0 10px 26px rgba(43,38,33,.25);
+}
+
+.history {
+  position: fixed;
+  inset: 0 auto 0 0;
+  z-index: 40;
+  width: var(--hist-w);
+  display: flex;
+  flex-direction: column;
+  padding: 66px 20px 18px;
+  background:
+    radial-gradient(100% 60% at 0% 0%, rgba(244,221,200,.55) 0%, rgba(244,221,200,0) 68%),
+    #fbf8f3;
+  border-right: 1px solid rgba(90,70,50,.1);
+  box-shadow: 18px 0 44px rgba(70,54,38,.08);
+  transform: translateX(-102%);
+  transition: transform .62s cubic-bezier(.22,.61,.36,1);
+}
+body.history-open .history { transform: none; }
+
+.history-head { flex: 0 0 auto; padding: 0 4px 18px; border-bottom: 1px solid rgba(0,0,0,.08); }
+.history-kicker {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 9px;
+  letter-spacing: .22em;
+  color: #b0a496;
+}
+.history-head h2 {
+  margin: 7px 0 5px;
+  font-family: "Iowan Old Style", Palatino, Georgia, "Songti SC", serif;
+  font-size: 25px;
+  font-weight: 400;
+  letter-spacing: .02em;
+  color: #2b2621;
+}
+.history-head p { margin: 0; font-size: 11.5px; color: #9e9284; letter-spacing: .02em; }
+
+.history-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; margin: 0 -6px; padding: 8px 6px 20px; }
+.history-loading i {
+  display: block;
+  height: 48px;
+  margin: 4px 0;
+  border-radius: 10px;
+  background: linear-gradient(90deg, rgba(0,0,0,.035), rgba(0,0,0,.06), rgba(0,0,0,.035));
+  background-size: 200% 100%;
+  animation: histShimmer 1.6s linear infinite;
+}
+@keyframes histShimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+
+.hist-item {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr);
+  gap: 9px;
+  width: 100%;
+  padding: 14px 8px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  color: inherit;
+  transition: background-color .2s;
+}
+.hist-item + .hist-item { border-top: 1px solid rgba(0,0,0,.065); border-radius: 0 0 10px 10px; }
+.hist-item:hover { background: rgba(0,0,0,.035); }
+.hist-item.on { background: rgba(194,106,63,.07); }
+.hist-no {
+  padding-top: 3px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 9px;
+  color: #bcb0a1;
+  letter-spacing: .04em;
+}
+.hist-title {
+  display: block;
+  font-family: "Iowan Old Style", Palatino, Georgia, "Songti SC", serif;
+  font-size: 16.5px;
+  line-height: 1.5;
+  color: #3a332b;
+}
+.hist-item.on .hist-title { color: #8b4a2f; }
+.hist-meta { display: block; margin-top: 4px; font-size: 10.5px; color: #a89c8d; letter-spacing: .02em; }
+
+.history-empty { padding: 42px 6px; color: #a89c8d; font-size: 12.5px; line-height: 1.9; }
+.history-empty a { color: #8b4a2f; text-decoration: none; border-bottom: 1px solid rgba(139,74,47,.3); }
+.history-error { padding: 22px 6px; color: #b0573e; font-size: 12.5px; line-height: 1.8; }
+.history-foot { flex: 0 0 auto; padding: 12px 4px 0; border-top: 1px solid rgba(0,0,0,.08); font-size: 10px; color: #b0a496; letter-spacing: .03em; }
+
+/* 翻页：整张纸轻微左旋、压暗，再换内容、从右侧翻回来 */
+.paper { perspective: 1800px; }
+.paper-inner { transform-origin: left center; backface-visibility: hidden; }
+.turn-veil {
+  position: absolute;
+  inset: 0;
+  z-index: 8;
+  pointer-events: none;
+  opacity: 0;
+  background: linear-gradient(90deg, rgba(70,54,38,.22) 0%, rgba(255,252,248,.5) 35%, rgba(255,252,248,0) 72%);
+}
+.paper.flip-out .paper-inner { animation: pageOut .26s cubic-bezier(.4,0,.7,1) both; }
+.paper.flip-in .paper-inner { animation: pageIn .46s cubic-bezier(.22,.61,.36,1) both; }
+.paper.flip-out .turn-veil { animation: veilOut .26s ease both; }
+.paper.flip-in .turn-veil { animation: veilIn .46s ease both; }
+@keyframes pageOut {
+  to { transform: rotateY(-9deg) translateX(-8px) scale(.996); opacity: .32; }
+}
+@keyframes pageIn {
+  from { transform: rotateY(11deg) translateX(18px) scale(.996); opacity: .2; }
+  to { transform: none; opacity: 1; }
+}
+@keyframes veilOut { from { opacity: 0; } to { opacity: 1; } }
+@keyframes veilIn { from { opacity: 1; } to { opacity: 0; } }
+
+body.history-open .tip { opacity: 0; }
+@media (max-width: 900px) {
+  :root { --hist-w: min(84vw, 340px); }
+  .history { padding-left: 16px; padding-right: 16px; }
+  .hist-toggle { left: 12px; }
+  body.history-open .stage { padding-left: 4.5vw; }
+}
+@media print {
+  .hist-toggle, .history, .turn-veil { display: none !important; }
+  body.history-open .stage { padding-left: 4.5vw; grid-template-columns: minmax(0,1fr) minmax(240px,26vw); }
+  body.history-open .rail { opacity: 1; visibility: visible; }
+}
 
 dialog { border: 0; border-radius: 20px; padding: 0; box-shadow: 0 30px 80px rgba(0,0,0,.25); }
 dialog::backdrop { background: rgba(40,32,24,.35); }

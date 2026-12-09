@@ -5,13 +5,13 @@ import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import {
-  PROMPT_VERSION, glossMessages, grammarMessages, translateMessages, alignMessages, phraseMessages,
-  parseJsonLoose, normalizeGlosses, normalizeGrammar, normalizeTranslations, normalizeAlign, normalizePhrase,
+  PROMPT_VERSION, glossMessages, grammarMessages, translateMessages, alignMessages, phraseMessages, titleMessages,
+  parseJsonLoose, normalizeGlosses, normalizeGrammar, normalizeTranslations, normalizeAlign, normalizePhrase, normalizeTitle,
 } from './src/ai.js';
 import { hashPassword, verifyPassword, newToken, parseCookies, cookieFor, clearCookie, validEmail, validPassword, SESSION_DAYS } from './src/auth.js';
 import {
   createUser, userByEmail, userById, addCredits, spendCredits, setPlan, createSession, sessionUser,
-  deleteSession, saveHistory, listHistory, getHistory, deleteHistory, countHistory, monthUsage,
+  deleteSession, saveHistory, listHistory, getHistory, updateHistoryTitle, deleteHistory, countHistory, monthUsage,
   createOrder, publicUser, openDb, now, upsertAdmin,
 } from './src/db.js';
 import { creditsFor, usageCost, PLANS, PACKS, planOf, FREE_CREDITS } from './src/credits.js';
@@ -174,6 +174,10 @@ async function handleHistory(req, res, user, url) {
     if (countHistory(user.id) >= limit) return send(res, 409, { ok: false, error: 'history-limit', limit });
     const title = String(body.title || payload.title || '未命名清单').slice(0, 120);
     const id = saveHistory(user.id, String(body.kind || 'sheet'), title, payload);
+    if (body.autoTitle !== false && payload.source) {
+      // 故意不 await：生成清单先跳转，标题在后台补；失败保留客户端给的临时标题
+      titleHistory(user.id, id, payload.source).catch((err) => console.warn('标题补写失败：', err.message));
+    }
     return send(res, 200, { ok: true, id, history: { count: countHistory(user.id), limit } });
   }
   if (parts.length === 3) {
@@ -258,6 +262,26 @@ function settle(user, task, usage) {
   return { credits, creditedUser: u, cost };
 }
 
+// 历史记录标题是「后台补写」：先落下清单，AI 回来自动把日期标题换成文章标题。
+// 不挡生成清单的跳转，也不向客户端回传；打开历史栏时通常已经换好了。
+async function titleHistory(userId, id, text) {
+  const { key, model } = cfg();
+  if (!key) return;
+  const src = String(text || '').replace(/\s+/g, ' ').trim().slice(0, 1600);
+  if (!src) return;
+  const ck = sha(PROMPT_VERSION + '|title|' + model + '|' + src);
+  let title = '';
+  const hit = await cacheGet(ck);
+  if (hit && hit.data) title = String(hit.data);
+  if (!title) {
+    const r = await callModel(titleMessages(src), 120);
+    title = normalizeTitle(parseJsonLoose(r.content));
+    if (!title) return;
+    await cachePut(ck, title);
+  }
+  updateHistoryTitle(userId, id, title);
+}
+
 async function handleAi(req, res, user) {
   if (!rate('ai:' + user.id, 30, 60000)) return send(res, 429, { ok: false, error: 'too-many' });
   let body;
@@ -274,6 +298,19 @@ async function handleAi(req, res, user) {
   };
 
   try {
+    if (body.task === 'title') {
+      const text = String(body.text || '').replace(/\s+/g, ' ').trim().slice(0, 1600);
+      if (!text) return send(res, 400, { ok: false, error: 'bad-request' });
+      const ck = sha(PROMPT_VERSION + '|title|' + model + '|' + text);
+      const hit = await cacheGet(ck);
+      if (hit && hit.data) return send(res, 200, { ok: true, cached: true, title: hit.data, charged: 0, balance: fresh.credits });
+      const r = await callModel(titleMessages(text), 120);
+      const parsed = parseJsonLoose(r.content);
+      const title = normalizeTitle(parsed);
+      if (!title) return send(res, 502, { ok: false, error: 'bad-json', raw: r.content.slice(0, 300) });
+      await cachePut(ck, title);
+      return ok({ title }, r.usage);
+    }
     if (body.task === 'gloss') {
       const items = (Array.isArray(body.items) ? body.items : [])
         .map((it) => ({ w: String(it && it.w || '').toLowerCase().slice(0, 40), ctx: String(it && it.ctx || '').slice(0, 240) }))

@@ -162,6 +162,15 @@ export function listHistory(userId, limit = 50) {
 
 export const getHistory = (userId, id) => openDb().history.find((h) => h.user_id === userId && h.id === id) || null;
 
+export function updateHistoryTitle(userId, id, title) {
+  const d = openDb();
+  const row = d.history.find((h) => h.user_id === userId && h.id === id);
+  if (!row) return false;
+  row.title = String(title).slice(0, 120);
+  save();
+  return true;
+}
+
 export function deleteHistory(userId, id) {
   const d = openDb();
   const before = d.history.length;

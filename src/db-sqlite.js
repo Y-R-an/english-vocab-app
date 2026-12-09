@@ -132,6 +132,11 @@ export function listHistory(userId, limit = 50) {
 
 export const getHistory = (userId, id) => openDb().prepare('SELECT * FROM history WHERE user_id = ? AND id = ?').get(userId, id);
 
+export function updateHistoryTitle(userId, id, title) {
+  return openDb().prepare('UPDATE history SET title = ? WHERE user_id = ? AND id = ?')
+    .run(String(title).slice(0, 120), userId, id).changes > 0;
+}
+
 export const deleteHistory = (userId, id) => openDb().prepare('DELETE FROM history WHERE user_id = ? AND id = ?').run(userId, id).changes > 0;
 
 export const countHistory = (userId) => openDb().prepare('SELECT COUNT(*) AS n FROM history WHERE user_id = ?').get(userId).n;

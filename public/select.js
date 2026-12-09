@@ -1092,9 +1092,232 @@ function startDemoTour() {
   });
 }
 
+
+// ---- 历史记录：左侧归档栏、书页右移、翻页加载 ----
+const hist = { open: false, loaded: false, loading: false, items: [], current: '' };
+
+const histEl = $('history');
+const histListEl = $('history-list');
+const histFootEl = $('history-foot');
+const histToggleEl = $('hist-toggle');
+
+function histDate(ms) {
+  const d = new Date(Number(ms) || Date.now());
+  const p = (n) => String(n).padStart(2, '0');
+  return d.getFullYear() + '.' + p(d.getMonth() + 1) + '.' + p(d.getDate());
+}
+
+function renderHistory() {
+  if (!histListEl) return;
+  if (hist.loading) {
+    histListEl.innerHTML = '<div class="history-loading"><i></i><i></i><i></i></div>';
+    histFootEl.textContent = '';
+    return;
+  }
+  if (!hist.items.length) {
+    histListEl.innerHTML = '<div class="history-empty">还没有保存过清单。<br>生成一份之后，它会带着文章标题出现在这里。<br><a href="/">去首页登录</a></div>';
+    histFootEl.textContent = '清单只存在自己的账号里';
+    return;
+  }
+  histListEl.innerHTML = hist.items.map((it, i) => {
+    const no = String(i + 1).padStart(2, '0');
+    const on = it.id === hist.current ? ' on' : '';
+    return '<button class="hist-item' + on + '" data-id="' + esc(it.id) + '" title="翻到这一页">' +
+      '<span class="hist-no">' + no + '</span>' +
+      '<span><span class="hist-title">' + esc(it.title || '未命名清单') + '</span>' +
+      '<span class="hist-meta">' + histDate(it.updated_at || it.created_at) + '</span></span>' +
+      '</button>';
+  }).join('');
+  histFootEl.textContent = '已保存 ' + hist.items.length + ' 份 · 点标题翻页';
+}
+
+async function loadHistory() {
+  if (hist.loaded || hist.loading) return;
+  hist.loading = true;
+  renderHistory();
+  try {
+    const r = await fetch('/api/history', { headers: { accept: 'application/json' } });
+    if (r.status === 401) {
+      hist.items = [];
+      histListEl.innerHTML = '<div class="history-empty">历史记录跟着账号走。<br>先登录，再回来翻之前做的清单。<br><a href="/">去登录</a></div>';
+      histFootEl.textContent = '未登录';
+      hist.loaded = true;
+      return;
+    }
+    const j = await r.json();
+    if (!r.ok || !j.ok) throw new Error((j && j.error) || ('HTTP ' + r.status));
+    hist.items = Array.isArray(j.items) ? j.items : [];
+    hist.loaded = true;
+  } catch (err) {
+    histListEl.innerHTML = '<div class="history-error">历史记录没加载出来：' + esc(String(err.message || err)) + '</div>';
+    histFootEl.textContent = '稍后再试';
+  } finally {
+    hist.loading = false;
+    renderHistory();
+  }
+}
+
+function setHistoryOpen(open) {
+  hist.open = Boolean(open);
+  document.body.classList.toggle('history-open', hist.open);
+  histToggleEl.setAttribute('aria-expanded', String(hist.open));
+  histEl.setAttribute('aria-hidden', String(!hist.open));
+  if (hist.open) loadHistory();
+}
+
+histToggleEl.addEventListener('click', () => setHistoryOpen(!hist.open));
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && hist.open) setHistoryOpen(false);
+});
+
+// 翻页：先把纸压暗、向左轻转，240ms 后换内容，再从右侧翻回来
+function flipTo(fn) {
+  const paper = document.querySelector('.paper');
+  if (!paper || paper.classList.contains('flip-out') || paper.classList.contains('flip-in')) {
+    fn();
+    return;
+  }
+  paper.classList.add('flip-out');
+  setTimeout(() => {
+    try { fn(); } finally {
+      paper.classList.remove('flip-out');
+      paper.classList.add('flip-in');
+      setTimeout(() => paper.classList.remove('flip-in'), 480);
+    }
+  }, 240);
+}
+
+// 在原文里找回短语位置；带省略号的短语（take … into account）按头尾两段定位
+function phraseInDoc(text) {
+  const src = state.doc ? state.doc.text : '';
+  const hay = src.toLowerCase();
+  const raw = String(text || '').trim();
+  if (!raw) return null;
+  let start = hay.indexOf(raw.toLowerCase());
+  let headText = raw;
+  let tailText = '';
+  if (start < 0 && /…|\.{3}/.test(raw)) {
+    const parts = raw.split(/\s*(?:…|\.{3})\s*/).filter(Boolean);
+    if (parts.length >= 2) {
+      headText = parts[0];
+      tailText = parts[parts.length - 1];
+      start = hay.indexOf(headText.toLowerCase());
+    }
+  }
+  if (start < 0) return null;
+  let end = start + headText.length;
+  if (tailText) {
+    const t = hay.indexOf(tailText.toLowerCase(), end);
+    if (t < 0) return null;
+    end = t + tailText.length;
+  }
+  const gis = [];
+  let head = 0;
+  let tail = 0;
+  for (const t of state.doc.tokens) {
+    if (t.end <= start || t.start >= end) continue;
+    if (t.kind === 'word') {
+      gis.push(t.gi);
+      if (tailText) {
+        if (t.end <= start + headText.length) head++;
+        if (t.start >= end - tailText.length) tail++;
+      }
+    }
+  }
+  return gis.length ? { gis, head, tail } : null;
+}
+
+// 历史清单只存「选了哪些、考了哪些」，原文用 source 重新分词，再按 base / 原文片段重建选中态
+function restorePayload(payload) {
+  if (!payload || !payload.source) { tip('这份清单没有原文，打不开'); return; }
+  // 同一页里翻历史，段落/句子的 key 会重复：先清掉上一页的语法与译文，防串页
+  AI.grammar.clear();
+  AI.tr.clear();
+  AI.pendingS.clear();
+  AI.pendingT.clear();
+  AI.missS.clear();
+  AI.missT.clear();
+  boot(payload.source);
+
+  for (const w of payload.words || []) {
+    const base = String(w.base || '').trim();
+    if (!base) continue;
+    const gis = occurrencesOfBase(base);
+    const first = gis.length ? state.doc.tokens[gis[0]] : null;
+    const pos = (dict && dict.abbrPos && dict.abbrPos(w.abbr)) || w.pos || (first && first.pos) || '?';
+    const via = w.via && w.via.from ? { rel: w.via.rel || 'r', from: String(w.via.from) } : null;
+    state.words.set(base, { base, pos, gis, via });
+    // 词库查不到、或当初由 AI/手工补的释义，翻回来还得有
+    const glossText = Array.isArray(w.items) ? w.items.join('；') : '';
+    if (glossText && (w.ai || !(dict && dict.has(base)))) {
+      AI.gloss.set(base, { zh: glossText, pos: w.pos || pos || '' });
+    }
+    if (gis.length) remember('w', base);
+  }
+
+  for (const ph of payload.phrases || []) {
+    const text = String(ph.text || '').trim();
+    if (!text) continue;
+    const found = phraseInDoc(text);
+    if (!found) continue;
+    const key = text.toLowerCase();
+    if (ph.zh) AI.gloss.set(key, { zh: String(ph.zh), pos: '' });
+    state.phrases.set(key, { text, gis: found.gis, head: found.head, tail: found.tail });
+    remember('p', key);
+  }
+
+  for (const s of payload.sentences || []) {
+    const text = String(s.text || '').trim();
+    if (!text) continue;
+    let at = state.doc.text.indexOf(text);
+    let first = at >= 0 ? state.doc.tokens.find((t) => t.start === at && t.kind === 'word') : null;
+    if (!first) {
+      // 句子在清单里可能被截断：拿前几个词去正文里对齐
+      const keyWords = text.split(/\s+/).slice(0, 6).filter(Boolean);
+      const needle = keyWords.join(' ').toLowerCase();
+      const idx = needle ? state.doc.text.toLowerCase().indexOf(needle) : -1;
+      if (idx >= 0) first = state.doc.tokens.find((t) => t.start === idx && t.kind === 'word');
+    }
+    if (!first) continue;
+    const sent = sentenceAt(first.gi);
+    if (!sent) continue;
+    if (s.grammar) AI.grammar.set(sent.key, normalizeGrammar(s.grammar, sent.text));
+    if (s.zh) AI.tr.set(sent.key, String(s.zh));
+    state.sentences.set(sent.key, sent);
+    remember('s', sent.key);
+  }
+
+  state.view = 'all';
+  paint();
+  renderRail();
+  tip('已翻到：' + String(payload.title || '这一页').slice(0, 40));
+}
+
+histListEl.addEventListener('click', async (e) => {
+  const btn = e.target.closest('.hist-item');
+  if (!btn) return;
+  const id = btn.dataset.id;
+  if (!id) return;
+  if (hist.current === id) { setHistoryOpen(false); return; }
+  try {
+    const r = await fetch('/api/history/' + encodeURIComponent(id), { headers: { accept: 'application/json' } });
+    const j = await r.json();
+    if (!r.ok || !j.ok || !j.item) throw new Error((j && j.error) || ('HTTP ' + r.status));
+    hist.current = id;
+    const payload = j.item.payload || {};
+    payload.title = j.item.title || payload.title;
+    flipTo(() => restorePayload(payload));
+    renderHistory();
+    // 归档栏留着，方便接着翻下一篇；要收起就再点左上角按钮
+  } catch (err) {
+    tip('这一页打不开：' + String(err.message || err));
+  }
+});
+
 (async () => {
   const q = new URLSearchParams(location.search);
-  const demo = q.has('demo') && q.get('tour') !== '0';
+  const demo = q.has('demo');
+  const runTour = demo && q.get('tour') !== '0';
   aiLoad();
   if (demo) {
     // 演示只读预生成内容：关掉 AI 探测与所有后台补全，避免真调模型、真扣积分
@@ -1110,7 +1333,7 @@ function startDemoTour() {
   if (demo) {
     seedDemo();
     $('tip').textContent = '演示模式 · 内容已预生成，不会调用真实 AI';
-    setTimeout(startDemoTour, 320);
+    if (runTour) setTimeout(startDemoTour, 320);
   } else {
     if (q.get('showcase')) seedShowcase();
     if (q.get('view') === 'all') { state.view = 'all'; renderRail(); }

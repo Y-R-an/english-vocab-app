@@ -3,10 +3,28 @@ import assert from 'node:assert/strict';
 import {
   parseJsonLoose, normalizeGlosses, normalizeGrammar, segmentMarks, clauseClass, GRAMMAR_CATS,
   translateMessages, normalizeTranslations, alignMessages, normalizeAlign,
-  phraseMessages, normalizePhrase,
+  phraseMessages, normalizePhrase, titleMessages, normalizeTitle,
 } from '../src/ai.js';
 
 const SENT = 'People who generate tales of struggle and redemption from their own lives appear to have much better mental health.';
+
+test('历史标题只留 8–16 个汉字，去掉序号、引号与句末标点', () => {
+  assert.equal(normalizeTitle({ title: '1. 好故事如何塑造心理韧性。' }), '好故事如何塑造心理韧性');
+  assert.equal(normalizeTitle({ title: '“诗歌与记忆”' }), '诗歌与记忆');
+  assert.equal(normalizeTitle({ title: '   ' }), '');
+  assert.equal(normalizeTitle({ title: '短' }), '');
+  assert.equal(normalizeTitle({ title: '一'.repeat(30) }).length, 20);
+  assert.equal(normalizeTitle(null), '');
+});
+
+test('titleMessages 把原文放进 user，并要求 JSON 标题', () => {
+  const msgs = titleMessages('Everyone knows what makes a good story. ' + 'x'.repeat(2000));
+  assert.equal(msgs.length, 2);
+  assert.match(msgs[0].content, /8–16 个汉字/);
+  const body = JSON.parse(msgs[1].content);
+  assert.equal(body.text.length, 1600);
+  assert.match(body.text, /^Everyone knows/);
+});
 
 test('parseJsonLoose 能剥掉代码围栏和客套话', () => {
   assert.deepEqual(parseJsonLoose('{"a":1}'), { a: 1 });

@@ -593,6 +593,15 @@ $('none').addEventListener('click', () => {
   render();
 });
 
+// 历史栏的临时标题：先用文章第一句顶着，服务端随后会用 AI 换成中文目录标题
+function fallbackHistoryTitle(p) {
+  const src = String(p.source || '').replace(/\s+/g, ' ').trim();
+  const first = (src.match(/^.*?[.!?](?=\s|$)/) || [src])[0].trim();
+  const words = first.split(/\s+/).filter(Boolean);
+  const short = words.slice(0, 9).join(' ');
+  return (short || '未命名清单') + (words.length > 9 ? '…' : '');
+}
+
 function payload() {
   const words = exam.words.filter((w) => w.base.trim()).map((w) => ({
     uid: w.uid, base: w.base.trim(), pos: w.pos, abbr: w.abbr.trim(),
@@ -625,7 +634,8 @@ $('gen').addEventListener('click', async () => {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
         kind: 'sheet',
-        title: '词汇清单 · ' + new Date().toLocaleDateString('zh-CN') + ' · ' + p.words.length + ' 词',
+        title: fallbackHistoryTitle(p),
+        autoTitle: true,
         payload: p,
       }),
       signal: AbortSignal.timeout(2000),

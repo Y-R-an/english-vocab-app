@@ -100,6 +100,32 @@ export function grammarMessages(sentence) {
   ];
 }
 
+// 历史记录目录：给一篇文章起一个中文标题，用户靠它找回那一页
+export function titleMessages(text) {
+  return [
+    {
+      role: 'system',
+      content: [
+        '你是高中英语教研员，为学生的背诵/默写清单起一个中文目录标题。',
+        '要求：8–16 个汉字；概括文章的主题、故事或论点，不写“词汇清单”“背诵单”“英语阅读”这类体裁词；',
+        '不用书名号、引号、句号、冒号；不要英文；不要解释。',
+        '只输出 JSON，形如 {"title":"好故事如何塑造心理韧性"}。',
+      ].join(''),
+    },
+    { role: 'user', content: JSON.stringify({ text: String(text || '').slice(0, 1600) }) },
+  ];
+}
+
+// 标题只留汉字/字母/数字，去掉模型爱加的引号、序号和句末标点；太短视为无效
+export function normalizeTitle(obj) {
+  let s = String((obj && (obj.title || obj.t)) || '')
+    .replace(/^[\s\d一二三四五六七八九十]+[、.．)）]\s*/, '')
+    .replace(/[\s"'“”‘’《》〈〉。.!！?？:：;；、，,]/g, '')
+    .trim();
+  if (s.length > 20) s = s.slice(0, 20);
+  return s.length >= 4 ? s : '';
+}
+
 // 背句清单要能对上中文：逐句给译文，术语照原意，不许加解释
 export function translateMessages(sentences) {
   return [

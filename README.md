@@ -24,6 +24,7 @@
 - 词频标记：Level 0–4 五档可多选叠加，正文底色是「词性色相 × 档位深浅」，纸面词名右上角带 0/1/2/3/* 符号
 - 句子默写：默认留 3+2 个空，句中每个词也能单独勾选留空；译文整句印出，被挖掉的地方在译文里画下划线（AI 对齐）
 - AI 补全贯穿三步：选词台的短语释义、考查页的词义/译文/语法、清单页缺什么补什么
+- 历史记录：左上角按钮翻开归档，书页右移、右栏收起，点 AI 标题翻回那一页并恢复原文与标注
 
 ## 跑起来
 
@@ -83,8 +84,29 @@ CLI 附加开关：--sentences（句子切分）、--unknown（未定词性清�
 主页截图见 [docs/home.png](docs/home.png)、[仪表盘](docs/home-dash.png)、[价格区](docs/home-price.png)。
 
 **历史**。在考查编辑器点「生成清单」时，清单会 POST 到 `/api/history` 存一份（含勾选 marks），
-然后照常打开清单页；存储失败不拦路，上限满了弹一句提示。主页历史列表可打开或删除，
-打开时把 payload 写回 sessionStorage 再进清单页，看到的还是当时那份。
+然后照常打开清单页；存储失败不拦路，上限满了弹一句提示。主页列表可以打开或删除；
+在选词台左上角也能直接翻回某一页，见下一节。
+
+### 历史记录：从左上角翻回某一页
+
+选词台左上角有一个 42px 的圆形按钮（三条横线）。点开后：
+
+- `body` 加 `history-open`，左侧让出 `--hist-w: clamp(300px, 24vw, 360px)`，书页从偏左滑到偏右（`.62s`），
+  右栏 Words / Phrases / Sentences 与底部工具条一起淡出，只剩正文里的词、短语色条这些**文档内标注**
+- 列表按时间倒序，每条是 AI 标题 + 日期；标题在保存后由后台 `task: 'title'` 生成，不阻塞保存响应。
+  生成失败就保留 `exam.js` 里 `fallbackHistoryTitle()` 的「第一句前 9 个词 + …」
+- 点标题：`GET /api/history/:id` → `flipTo()` → `restorePayload()`。先 240ms 压暗左转，换完内容再从右侧
+  460ms 翻回（`.paper.flip-out` / `.flip-in` + `.turn-veil`）。归档栏不自动收起，方便接着翻；再点左上角
+  按钮或再点当前这一条才关闭
+- 恢复的不只是原文：词按 base 重建并带上词频档与 `via` 层级，短语按原文片段定位（含 `…` 头尾拼接），
+  句子按整句或前 6 个词锚定；`grammar` 走 `normalizeGrammar()` 重新落位，译文写回 `AI.tr`，
+  词/短语的释义（包括 AI 补的和词库没有的外部词）写回 `AI.gloss`，所以翻回来不会变成「待补释义」
+- 接口：`GET /api/history`、`GET /api/history/:id`、`DELETE /api/history/:id`；payload 里是
+  `source` / `words` / `phrases` / `sentences` / `marks`。数据库三份实现（SQLite、JSON、`db.js` 选择层）
+  都有 `updateHistoryTitle(userId, id, title)`
+
+屏幕上的三段：翻开归档 [docs/history-open.png](docs/history-open.png)、点标题翻页
+[docs/history-loaded.png](docs/history-loaded.png)、收起归档后右栏恢复 [docs/history-restored.png](docs/history-restored.png)。
 
 **边界与安全**。API key 只在服务端 .env，浏览器拿不到；`/data`、`.env`、`.cache`、`.git`、
 `/test` 一律 403；HTML 带 CSP（脚本只允许同源，connect-src 只放 `self` 与 api.deepseek.com）；

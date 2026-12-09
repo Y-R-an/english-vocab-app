@@ -9,5 +9,5 @@ try {
 export const {
   openDb, now, publicUser, createUser, userByEmail, userById, addCredits, spendCredits,
   setPlan, createSession, sessionUser, deleteSession, saveHistory, listHistory, getHistory,
-  deleteHistory, countHistory, monthUsage, createOrder, upsertAdmin,
+  updateHistoryTitle, deleteHistory, countHistory, monthUsage, createOrder, upsertAdmin,
 } = impl;
