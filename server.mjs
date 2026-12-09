@@ -1,0 +1,436 @@
+import { createServer } from 'node:http';
+import { createReadStream, existsSync, readFileSync } from 'node:fs';
+import { stat, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+import {
+  PROMPT_VERSION, glossMessages, grammarMessages, translateMessages, alignMessages, phraseMessages,
+  parseJsonLoose, normalizeGlosses, normalizeGrammar, normalizeTranslations, normalizeAlign, normalizePhrase,
+} from './src/ai.js';
+import { hashPassword, verifyPassword, newToken, parseCookies, cookieFor, clearCookie, validEmail, validPassword, SESSION_DAYS } from './src/auth.js';
+import {
+  createUser, userByEmail, userById, addCredits, spendCredits, setPlan, createSession, sessionUser,
+  deleteSession, saveHistory, listHistory, getHistory, deleteHistory, countHistory, monthUsage,
+  createOrder, publicUser, openDb, now, upsertAdmin,
+} from './src/db.js';
+import { creditsFor, usageCost, PLANS, PACKS, planOf, FREE_CREDITS } from './src/credits.js';
+
+const ROOT = path.dirname(fileURLToPath(import.meta.url));
+const PORT = Number(process.env.PORT || 5173);
+const HOST = process.env.HOST || '127.0.0.1';
+const CACHE_DIR = path.join(ROOT, '.cache', 'ai');
+
+function readDotEnv() {
+  const p = path.join(ROOT, '.env');
+  if (!existsSync(p)) return {};
+  const out = {};
+  for (const line of readFileSync(p, 'utf8').split(/\r?\n/)) {
+    const m = /^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$/.exec(line);
+    if (!m || line.trim().startsWith('#')) continue;
+    out[m[1]] = m[2].replace(/^['"]|['"]$/g, '');
+  }
+  return out;
+}
+
+const DOTENV = readDotEnv();
+const ADMIN_EMAIL = String(process.env.ADMIN_EMAIL || DOTENV.ADMIN_EMAIL || 'admin@vocab.local').trim().toLowerCase();
+const ADMIN_PASSWORD = String(process.env.ADMIN_PASSWORD || DOTENV.ADMIN_PASSWORD || '');
+const ADMIN_CREDITS = Math.max(0, Number(process.env.ADMIN_CREDITS || DOTENV.ADMIN_CREDITS || 100000));
+const SINGLE_USER = String(process.env.SINGLE_USER || DOTENV.SINGLE_USER || '1') !== '0';
+const cfg = () => ({
+  key: process.env.DEEPSEEK_API_KEY || DOTENV.DEEPSEEK_API_KEY || '',
+  base: (process.env.DEEPSEEK_BASE_URL || DOTENV.DEEPSEEK_BASE_URL || 'https://api.deepseek.com').replace(/\/+$/, ''),
+  model: process.env.DEEPSEEK_MODEL || DOTENV.DEEPSEEK_MODEL || 'deepseek-chat',
+});
+
+const TYPES = new Map([
+  ['.html', 'text/html; charset=utf-8'],
+  ['.js', 'text/javascript; charset=utf-8'],
+  ['.css', 'text/css; charset=utf-8'],
+  ['.json', 'application/json; charset=utf-8'],
+  ['.txt', 'text/plain; charset=utf-8'],
+  ['.md', 'text/markdown; charset=utf-8'],
+  ['.png', 'image/png'],
+  ['.jpg', 'image/jpeg'],
+  ['.pdf', 'application/pdf'],
+  ['.svg', 'image/svg+xml'],
+]);
+
+const DENY = [/^\/data(\/|$)/, /^\/\.env/, /^\/\.cache(\/|$)/, /^\/\.git(\/|$)/, /^\/node_modules(\/|$)/, /^\/test(\/|$)/, /^\/package-lock\.json$/];
+
+function resolveSafe(rawUrl) {
+  const pathname = decodeURIComponent(String(rawUrl).split('?')[0]);
+  if (DENY.some((re) => re.test(pathname))) return null;
+  const rel = pathname === '/' ? 'public/home.html' : pathname.replace(/^\/+/, '');
+  const abs = path.resolve(ROOT, rel);
+  if (abs !== ROOT && !abs.startsWith(ROOT + path.sep)) return null;
+  return abs;
+}
+
+const send = (res, code, obj) => {
+  const body = JSON.stringify(obj);
+  res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+  res.end(body);
+};
+
+function readBody(req, limit) {
+  return new Promise((resolve, reject) => {
+    let buf = '';
+    req.on('data', (c) => {
+      buf += c;
+      if (buf.length > (limit || 256 * 1024)) { reject(new Error('too-large')); req.destroy(); }
+    });
+    req.on('end', () => resolve(buf));
+    req.on('error', reject);
+  });
+}
+
+const sha = (s) => createHash('sha1').update(s).digest('hex');
+const originOk = (req) => {
+  const o = req.headers.origin;
+  if (!o) return true;
+  try { return new URL(o).host === req.headers.host; } catch { return false; }
+};
+
+const AUTH_HITS = new Map();
+function rate(key, max, ms) {
+  const t = Date.now();
+  const arr = (AUTH_HITS.get(key) || []).filter((x) => t - x < ms);
+  if (arr.length >= max) return false;
+  arr.push(t);
+  AUTH_HITS.set(key, arr);
+  return true;
+}
+
+function clientIp(req) {
+  const xff = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+  return xff || req.socket.remoteAddress || '';
+}
+
+async function currentUser(req) {
+  const token = parseCookies(req.headers.cookie).sid;
+  const u = sessionUser(token);
+  if (!u) return { user: null, token: null };
+  if (u.plan !== 'free' && u.plan_until && u.plan_until < now()) {
+    setPlan(u.id, 'free', 0);
+    return { user: userById(u.id), token };
+  }
+  return { user: u, token };
+}
+
+function planInfo(user) {
+  // 订阅到期后自动回免费档（历史保留，只是不能再新增）
+  const expired = user.plan !== 'free' && user.plan_until && user.plan_until < now();
+  const p = planOf(expired ? 'free' : user.plan);
+  return { id: p.id, name: p.name, history: p.history, days: p.days, priceCents: p.priceCents };
+}
+
+async function handleRegister(req, res) {
+  // 公开注册已关闭：只保留启动时由 ADMIN_EMAIL / ADMIN_PASSWORD 建的管理员账号。
+  req.resume(); // 不读 body，但要排空，避免 keep-alive 连接里残留请求体
+  return send(res, 403, { ok: false, error: 'registration-closed' });
+}
+
+async function handleLogin(req, res) {
+  const ip = clientIp(req);
+  if (!rate('login:' + ip, 20, 60000)) return send(res, 429, { ok: false, error: 'too-many' });
+  let body;
+  try { body = JSON.parse((await readBody(req)) || '{}'); } catch { return send(res, 400, { ok: false, error: 'bad-request' }); }
+  const email = String(body.email || '').trim().toLowerCase();
+  if (SINGLE_USER && email !== ADMIN_EMAIL) return send(res, 403, { ok: false, error: 'not-allowed' });
+  const row = userByEmail(email);
+  const ok = row ? await verifyPassword(String(body.password || ''), row.pass) : false;
+  if (!ok) return send(res, 401, { ok: false, error: 'bad-credential' });
+  if (row.plan !== 'free' && row.plan_until && row.plan_until < now()) setPlan(row.id, 'free', 0);
+  const token = createSession(row.id, SESSION_DAYS);
+  res.setHeader('set-cookie', cookieFor(token, process.env.COOKIE_SECURE === '1'));
+  return send(res, 200, { ok: true, user: publicUser(userById(row.id)), plan: planInfo(userById(row.id)) });
+}
+
+function mePayload(user, includeUsage = true) {
+  const p = planInfo(user);
+  const out = { user: publicUser(user), plan: p, history: { count: countHistory(user.id), limit: p.history } };
+  if (includeUsage) out.usage30d = monthUsage(user.id);
+  return out;
+}
+
+async function handleMe(req, res, user) {
+  return send(res, 200, Object.assign({ ok: true }, mePayload(user)));
+}
+
+async function handleHistory(req, res, user, url) {
+  const parts = url.split('?')[0].split('/').filter(Boolean); // api history [id]
+  if (req.method === 'GET' && parts.length === 2) {
+    return send(res, 200, { ok: true, items: listHistory(user.id, 100), limit: planInfo(user).history });
+  }
+  if (req.method === 'POST' && parts.length === 2) {
+    let body;
+    try { body = JSON.parse((await readBody(req, 1024 * 1024)) || '{}'); } catch { return send(res, 400, { ok: false, error: 'bad-request' }); }
+    const payload = body.payload;
+    if (!payload || typeof payload !== 'object') return send(res, 400, { ok: false, error: 'bad-payload' });
+    if (JSON.stringify(payload).length > 900 * 1024) return send(res, 413, { ok: false, error: 'too-large' });
+    const limit = planInfo(user).history;
+    if (countHistory(user.id) >= limit) return send(res, 409, { ok: false, error: 'history-limit', limit });
+    const title = String(body.title || payload.title || '未命名清单').slice(0, 120);
+    const id = saveHistory(user.id, String(body.kind || 'sheet'), title, payload);
+    return send(res, 200, { ok: true, id, history: { count: countHistory(user.id), limit } });
+  }
+  if (parts.length === 3) {
+    const id = parts[2];
+    if (req.method === 'GET') {
+      const row = getHistory(user.id, id);
+      if (!row) return send(res, 404, { ok: false, error: 'not-found' });
+      let payload = null;
+      try { payload = JSON.parse(row.payload); } catch { payload = null; }
+      return send(res, 200, { ok: true, item: { id: row.id, kind: row.kind, title: row.title, createdAt: row.created_at, payload } });
+    }
+    if (req.method === 'DELETE') {
+      const done = deleteHistory(user.id, id);
+      return send(res, done ? 200 : 404, { ok: done, history: { count: countHistory(user.id), limit: planInfo(user).history } });
+    }
+  }
+  return send(res, 404, { ok: false, error: 'not-found' });
+}
+
+async function handleBilling(req, res, user, url) {
+  const pathname = url.split('?')[0];
+  if (req.method === 'GET' && pathname === '/api/billing/plans') {
+    return send(res, 200, { ok: true, packs: PACKS, plans: Object.values(PLANS), creditYuan: Number(process.env.CREDIT_YUAN || 0.01) });
+  }
+  if (req.method !== 'POST') return send(res, 405, { ok: false, error: 'method' });
+  let body;
+  try { body = JSON.parse((await readBody(req)) || '{}'); } catch { return send(res, 400, { ok: false, error: 'bad-request' }); }
+  if (pathname === '/api/billing/recharge') {
+    const pack = PACKS.find((p) => p.id === body.packId);
+    if (!pack) return send(res, 400, { ok: false, error: 'bad-pack' });
+    createOrder(user.id, 'pack', pack.id, pack.priceCents, pack.credits);
+    const u = addCredits(user.id, pack.credits, 'recharge:' + pack.id, JSON.stringify({ priceCents: pack.priceCents }));
+    return send(res, 200, { ok: true, paid: true, credits: pack.credits, balance: u.credits, note: '演示支付：未接真实支付渠道，已直接入账' });
+  }
+  if (pathname === '/api/billing/subscribe') {
+    const plan = PLANS[String(body.planId || '')];
+    if (!plan || plan.id === 'free') return send(res, 400, { ok: false, error: 'bad-plan' });
+    const start = Math.max(now(), user.plan_until || 0);
+    const until = start + plan.days * 86400000;
+    createOrder(user.id, 'plan', plan.id, plan.priceCents, plan.credits);
+    addCredits(user.id, plan.credits, 'subscribe:' + plan.id, JSON.stringify({ days: plan.days }));
+    const u = setPlan(user.id, plan.id, until);
+    return send(res, 200, { ok: true, paid: true, plan: planInfo(u), planUntil: until, credits: plan.credits, balance: u.credits, note: '演示订阅：未接真实支付渠道，已直接开通' });
+  }
+  return send(res, 404, { ok: false, error: 'not-found' });
+}
+
+let _db = null;
+const dbReady = () => (_db = _db || openDb());
+
+async function cacheGet(key) {
+  try { return JSON.parse(await readFile(path.join(CACHE_DIR, key + '.json'), 'utf8')); } catch { return null; }
+}
+async function cachePut(key, data) {
+  try {
+    await mkdir(CACHE_DIR, { recursive: true });
+    await writeFile(path.join(CACHE_DIR, key + '.json'), JSON.stringify({ data, at: new Date().toISOString() }));
+  } catch {}
+}
+
+async function callModel(messages, maxTokens) {
+  const { key, base, model } = cfg();
+  const r = await fetch(base + '/chat/completions', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key },
+    body: JSON.stringify({ model, messages, temperature: 0.1, max_tokens: maxTokens || 700, response_format: { type: 'json_object' } }),
+    signal: AbortSignal.timeout(45000),
+  });
+  if (!r.ok) {
+    const t = await r.text().catch(() => '');
+    throw new Error('upstream ' + r.status + ' ' + t.slice(0, 200));
+  }
+  const j = await r.json();
+  const content = j && j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content;
+  return { content: String(content || ''), usage: (j && j.usage) || {} };
+}
+
+function settle(user, task, usage) {
+  const credits = creditsFor(usage);
+  const cost = usageCost(usage);
+  const u = credits > 0 ? spendCredits(user.id, credits, task, Object.assign({}, usage, cost)) : user;
+  return { credits, creditedUser: u, cost };
+}
+
+async function handleAi(req, res, user) {
+  if (!rate('ai:' + user.id, 30, 60000)) return send(res, 429, { ok: false, error: 'too-many' });
+  let body;
+  try { body = JSON.parse((await readBody(req)) || '{}'); } catch { return send(res, 400, { ok: false, error: 'bad-request' }); }
+  const { key, model } = cfg();
+  if (!key) return send(res, 503, { ok: false, error: 'no-key' });
+  dbReady();
+  const fresh = userById(user.id);
+  if (fresh.credits <= 0) return send(res, 402, { ok: false, error: 'no-credits', credits: 0 });
+
+  const ok = (payload, usage) => {
+    const s = settle(fresh, body.task, usage || {});
+    return send(res, 200, Object.assign({ ok: true, cached: false }, payload, { charged: s.credits, balance: s.creditedUser.credits }));
+  };
+
+  try {
+    if (body.task === 'gloss') {
+      const items = (Array.isArray(body.items) ? body.items : [])
+        .map((it) => ({ w: String(it && it.w || '').toLowerCase().slice(0, 40), ctx: String(it && it.ctx || '').slice(0, 240) }))
+        .filter((it) => it.w).slice(0, 40);
+      if (!items.length) return send(res, 400, { ok: false, error: 'bad-request' });
+      items.sort((a, b) => a.w.localeCompare(b.w));
+      const ck = sha(PROMPT_VERSION + '|gloss|' + model + '|' + JSON.stringify(items));
+      const hit = await cacheGet(ck);
+      if (hit) return send(res, 200, { ok: true, cached: true, items: hit.data, charged: 0, balance: fresh.credits });
+      const r = await callModel(glossMessages(items), 600);
+      const parsed = parseJsonLoose(r.content);
+      if (!parsed) return send(res, 502, { ok: false, error: 'bad-json', raw: r.content.slice(0, 300) });
+      const map = normalizeGlosses(parsed, items);
+      const data = [...map.entries()].map(([w, v]) => ({ w, pos: v.pos, zh: v.zh }));
+      await cachePut(ck, data);
+      return ok({ items: data }, r.usage);
+    }
+    if (body.task === 'grammar') {
+      const sentence = String(body.sentence || '').trim().slice(0, 600);
+      if (!sentence) return send(res, 400, { ok: false, error: 'bad-request' });
+      const ck = sha(PROMPT_VERSION + '|grammar|' + model + '|' + sentence);
+      const hit = await cacheGet(ck);
+      if (hit) return send(res, 200, { ok: true, cached: true, data: hit.data, charged: 0, balance: fresh.credits });
+      const r = await callModel(grammarMessages(sentence), 1200);
+      const parsed = parseJsonLoose(r.content);
+      if (!parsed) return send(res, 502, { ok: false, error: 'bad-json', raw: r.content.slice(0, 300) });
+      const data = normalizeGrammar(parsed, sentence);
+      const main = Object.assign({}, data);
+      delete main.dropped;
+      await cachePut(ck, main);
+      return ok({ data: main, dropped: data.dropped }, r.usage);
+    }
+    if (body.task === 'phrase') {
+      const text = String(body.text || '').replace(/\s+/g, ' ').trim().slice(0, 300);
+      const count = Number(body.count);
+      if (!text || !Number.isInteger(count) || count < 5 || count > 40) return send(res, 400, { ok: false, error: 'bad-request' });
+      const ck = sha(PROMPT_VERSION + '|phrase|' + model + '|' + count + '|' + text);
+      const hit = await cacheGet(ck);
+      if (hit) return send(res, 200, { ok: true, cached: true, data: hit.data, charged: 0, balance: fresh.credits });
+      const r = await callModel(phraseMessages(text, count), 300);
+      const parsed = parseJsonLoose(r.content);
+      if (!parsed) return send(res, 502, { ok: false, error: 'bad-json', raw: r.content.slice(0, 300) });
+      const data = normalizePhrase(parsed, count);
+      if (!data) return send(res, 200, { ok: true, cached: false, data: null, charged: 0, balance: fresh.credits });
+      await cachePut(ck, data);
+      return ok({ data }, r.usage);
+    }
+    if (body.task === 'translate') {
+      const sentences = (Array.isArray(body.sentences) ? body.sentences : [])
+        .map((s) => String(s || '').trim().slice(0, 600)).filter(Boolean).slice(0, 8);
+      if (!sentences.length) return send(res, 400, { ok: false, error: 'bad-request' });
+      const ck = sha(PROMPT_VERSION + '|translate|' + model + '|' + JSON.stringify(sentences));
+      const hit = await cacheGet(ck);
+      if (hit) return send(res, 200, { ok: true, cached: true, items: hit.data, charged: 0, balance: fresh.credits });
+      const r = await callModel(translateMessages(sentences), 1400);
+      const parsed = parseJsonLoose(r.content);
+      if (!parsed) return send(res, 502, { ok: false, error: 'bad-json', raw: r.content.slice(0, 300) });
+      const map = normalizeTranslations(parsed, sentences);
+      const data = [...map.entries()].map(([i, zh]) => ({ i, zh }));
+      await cachePut(ck, data);
+      return ok({ items: data }, r.usage);
+    }
+    if (body.task === 'align') {
+      const sentence = String(body.sentence || '').trim().slice(0, 600);
+      const blanks = (Array.isArray(body.blanks) ? body.blanks : []).map((w) => String(w || '').trim().slice(0, 40)).filter(Boolean).slice(0, 12);
+      if (!sentence || !blanks.length) return send(res, 400, { ok: false, error: 'bad-request' });
+      const ck = sha(PROMPT_VERSION + '|align|' + model + '|' + sentence + '|' + JSON.stringify(blanks));
+      const hit = await cacheGet(ck);
+      if (hit) return send(res, 200, { ok: true, cached: true, data: hit.data, charged: 0, balance: fresh.credits });
+      const r = await callModel(alignMessages(sentence, blanks), 800);
+      const parsed = parseJsonLoose(r.content);
+      if (!parsed) return send(res, 502, { ok: false, error: 'bad-json', raw: r.content.slice(0, 300) });
+      const data = normalizeAlign(parsed, blanks.length);
+      if (!data) return send(res, 502, { ok: false, error: 'bad-align', raw: r.content.slice(0, 300) });
+      await cachePut(ck, data);
+      return ok({ data }, r.usage);
+    }
+    return send(res, 400, { ok: false, error: 'bad-task' });
+  } catch (err) {
+    return send(res, 502, { ok: false, error: 'upstream', message: String(err && err.message || err).slice(0, 300) });
+  }
+}
+
+async function handleAuth(req, res, url) {
+  const pathname = url.split('?')[0];
+  if (!originOk(req)) return send(res, 403, { ok: false, error: 'bad-origin' });
+  if (pathname === '/api/auth/register' && req.method === 'POST') return handleRegister(req, res);
+  if (pathname === '/api/auth/login' && req.method === 'POST') return handleLogin(req, res);
+  if (pathname === '/api/auth/logout' && req.method === 'POST') {
+    const token = parseCookies(req.headers.cookie).sid;
+    if (token) deleteSession(token);
+    res.setHeader('set-cookie', clearCookie());
+    return send(res, 200, { ok: true });
+  }
+  return false;
+}
+
+const server = createServer(async (req, res) => {
+  const url = req.url || '/';
+  const pathname = url.split('?')[0];
+  dbReady();
+
+  if (pathname.startsWith('/api/')) {
+    if (req.method === 'POST' && !originOk(req)) return send(res, 403, { ok: false, error: 'bad-origin' });
+    if (pathname === '/api/auth/register' || pathname === '/api/auth/login' || pathname === '/api/auth/logout') {
+      return handleAuth(req, res, url);
+    }
+    const { user } = await currentUser(req);
+    if (pathname === '/api/ai/status') {
+      const c = cfg();
+      return send(res, 200, { ok: true, configured: Boolean(c.key), model: c.model, base: c.base, promptVersion: PROMPT_VERSION, login: Boolean(user) });
+    }
+    // 价格与充值包是公开信息，未登录也能看
+    if (pathname === '/api/billing/plans' && req.method === 'GET') return handleBilling(req, res, user, url);
+    if (!user) return send(res, 401, { ok: false, error: 'login-required' });
+    if (pathname === '/api/me' && req.method === 'GET') return handleMe(req, res, user);
+    if (pathname === '/api/ai' && req.method === 'POST') return handleAi(req, res, user);
+    if (pathname.startsWith('/api/history')) return handleHistory(req, res, user, url);
+    if (pathname.startsWith('/api/billing')) return handleBilling(req, res, user, url);
+    return send(res, 404, { ok: false, error: 'not-found' });
+  }
+
+  const target = resolveSafe(url);
+  if (!target) {
+    res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' });
+    res.end('403 forbidden');
+    return;
+  }
+  const info = await stat(target).catch(() => null);
+  if (!info || !info.isFile()) {
+    res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
+    res.end('404 ' + url);
+    return;
+  }
+  const ext = path.extname(target);
+  const headers = { 'content-type': TYPES.get(ext) || 'application/octet-stream', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'referrer-policy': 'same-origin' };
+  if (ext === '.html') {
+    headers['content-security-policy'] = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' https://api.deepseek.com; font-src 'self' data:; frame-ancestors 'none'";
+  }
+  res.writeHead(200, headers);
+  createReadStream(target).pipe(res);
+});
+
+async function ensureAdminAccount() {
+  if (!ADMIN_PASSWORD) {
+    console.warn('未设置 ADMIN_PASSWORD：管理员账号未创建，注册已关闭，当前无法登录。');
+    return;
+  }
+  const u = await upsertAdmin(ADMIN_EMAIL, await hashPassword(ADMIN_PASSWORD), ADMIN_CREDITS);
+  console.log('管理员账号：' + u.email + '（注册已关闭，仅此账号可登录）');
+}
+
+await ensureAdminAccount();
+
+server.listen(PORT, HOST, () => {
+  const c = cfg();
+  console.log('已启动： http://127.0.0.1:' + PORT + '/');
+  console.log('AI：' + (c.key ? '已配置（' + c.model + '）' : '未配置，缺 DEEPSEEK_API_KEY（写入 .env 即可）'));
+  console.log('模式：单管理员，注册已关闭；管理员积分 ' + ADMIN_CREDITS);
+});

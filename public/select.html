@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>选词 · 背诵清单生成器</title>
+<link rel="stylesheet" href="/public/select.css" />
+<link rel="stylesheet" href="/public/tour.css" />
+<link rel="stylesheet" href="/public/account.css" />
+</head>
+<body>
+<div class="stage">
+  <section class="paper" id="paper">
+    <div class="paper-inner" id="scroll">
+      <div class="doc-wrap">
+          <div class="band-layer" id="bands" aria-hidden="true"></div>
+          <article id="doc" class="doc"></article>
+        </div>
+      <div class="fade" aria-hidden="true"></div>
+    </div>
+  </section>
+
+  <aside class="rail">
+    <div class="rail-scroll">
+      <section class="rail-sec" id="sec-w">
+        <h2 class="rail-title">Words</h2>
+        <ul class="list" id="words"></ul>
+      </section>
+      <section class="rail-sec" id="sec-p">
+        <h2 class="rail-title">Phrases</h2>
+        <ul class="list" id="phrases"></ul>
+      </section>
+      <section class="rail-sec" id="sec-s">
+        <h2 class="rail-title">Sentences</h2>
+        <ul class="list" id="sentences"></ul>
+      </section>
+      <div class="spacer"></div>
+    </div>
+    <button class="basket" id="basket" aria-pressed="false" title="查看全部选中">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M4.6 9h14.8l-1.5 8.3a2.2 2.2 0 0 1-2.2 1.8H8.3a2.2 2.2 0 0 1-2.2-1.8L4.6 9Z" />
+        <path d="M9 9V7.2a3 3 0 0 1 6 0V9" />
+      </svg>
+      <span class="badge" id="badge">0</span>
+    </button>
+  </aside>
+</div>
+
+<div class="bar">
+  <div class="bar-left">
+    <span class="brand">选词台</span>
+    <span class="sep"></span>
+    <span class="lbl">默认标注</span>
+    <div class="seg" id="seg" role="group" aria-label="默认标注档位，可多选">
+      <button data-mode="off" class="on" aria-pressed="true">关</button>
+      <button data-mode="base" aria-pressed="false">Level 0</button>
+      <button data-mode="low" aria-pressed="false">Level 1</button>
+      <button data-mode="mid" aria-pressed="false">Level 2</button>
+      <button data-mode="high" aria-pressed="false">Level 3</button>
+      <button data-mode="out" aria-pressed="false">Level 4</button>
+    </div>
+  </div>
+  <div class="bar-right">
+    <span class="count" id="count">0 词 · 0 短语 · 0 句</span>
+    <button class="ghost" id="swap">换一段文本</button>
+    <button class="primary" id="cta">生成清单</button>
+  </div>
+</div>
+
+<div class="tip" id="tip">单击选词 · 拖选 2–4 词成短语 · 拖选整句成句型</div>
+
+<dialog id="dlg">
+  <form method="dialog" class="dlg-in">
+    <h3>粘贴英文文本</h3>
+    <textarea id="src" spellcheck="false"></textarea>
+    <div class="dlg-row">
+      <button value="cancel" class="ghost">取消</button>
+      <button value="ok" class="primary" id="ok">分析</button>
+    </div>
+  </form>
+</dialog>
+
+<script type="module" src="/public/select.js"></script>
+<script type="module" src="/public/account.js"></script>
+</body>
+</html>

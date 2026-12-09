@@ -1,0 +1,224 @@
+// 词典层：把 ECDICT 生成的三份数据包成一个可查询对象。
+// gk.json    高考词条（带释义、音标、真题频率、例句）
+// words.json 所有带考试标签的单词（中考/高考/四六级/考研/托福/雅思/GRE），只有词性与频次
+// lemma.json 词形 -> 原形（18 万条）
+// 不依赖 fs —— 数据由调用方读进来（Node 用 readFile，浏览器用 fetch）。
+
+// 词汇四档的 zipf 分界：zipf 越大越常见。5.1 / 4.7 / 4.1 取 gk 词表分布的切点，
+// Level 0 599、Level 1 693、Level 2 1175、Level 3 1210，互不重叠；再加 Level 4＝不在 gk 词表里。
+// 没有 zipf 数据时退回 ECDICT 排名（越小越常见）。
+export const BAND_ZIPF = { base: 5.1, low: 4.7, mid: 4.1 };
+export const BAND_FRQ = { base: 1200, low: 2500, mid: 6000 };
+// 纸面上的词频符号：0 Level 0 / 1 Level 1 / 2 Level 2 / 3 Level 3 / * Level 4
+export const BAND_MARK = { base: '0', low: '1', mid: '2', high: '3', out: '*' };
+// 档位名用 Level 0–4：现在没有真实高考统计，别用「基础/初级」这种带承诺感的说法
+export const BAND_LABEL = { base: 'Level 0', low: 'Level 1', mid: 'Level 2', high: 'Level 3', out: 'Level 4' };
+// 每档一句话说明，界面上的 tooltip 与提示都用它
+export const BAND_DESC = {
+  base: '最常用的一档（zipf ≥ 5.1，约 600 词）',
+  low: '常用的一档（4.7 ≤ zipf < 5.1，约 700 词）',
+  mid: '中间一档（4.1 ≤ zipf < 4.7，约 1200 词）',
+  high: '较少见的一档（zipf < 4.1，约 1200 词）',
+  out: '不在高考词表里的词（含词库没收录的）',
+};
+export const BANDS = ['base', 'low', 'mid', 'high', 'out'];
+
+export function createDict({ gk = [], lemma = {}, words = {}, zipf = {} } = {}) {
+  const byWord = new Map();
+  for (const e of gk) byWord.set(String(e.w).toLowerCase(), e);
+  const lemmaMap = lemma instanceof Map ? lemma : new Map(Object.entries(lemma || {}));
+  const posMap = words instanceof Map ? words : new Map(Object.entries(words || {}));
+  // wordfreq 的 zipf 分数（越大越常见，7 为 the，3 以下很生僻）。数据来自多语料融合，比 ECDICT 的单一排名更稳。
+  const zipfMap = zipf instanceof Map ? zipf : new Map(Object.entries(zipf || {}));
+
+  const norm = (w) => String(w).toLowerCase();
+  // 释义行开头的词性缩写 -> 词性，用于挑选与词性匹配的那一行释义
+  const HEAD_POS = [
+    [/^(?:vt|vi|v|aux)\./, 'v'],
+    [/^n\./, 'n'],
+    [/^(?:a|adj|s)\./, 'adj'],
+    [/^(?:ad|adv|r)\./, 'adv'],
+    [/^prep\./, 'prep'],
+    [/^conj\./, 'conj'],
+    [/^pron\./, 'pron'],
+    [/^num\./, 'num'],
+  ];
+  const linePos = (line) => {
+    const head = line.trim().slice(0, 11).toLowerCase();
+    for (const [re, pos] of HEAD_POS) if (re.test(head)) return pos;
+    return null;
+  };
+  const TAG_LABEL = { zk: '中', gk: '高', cet4: '四', cet6: '六', ky: '研', toefl: '托', ielts: '雅', gre: 'G' };
+
+  // 纸面上词性一律用英文简写（用户定的口径），内部词性 key 与 ECDICT 行首缩写都往这上面归
+  const POS_ABBR = {
+    n: 'n.', v: 'v.', adj: 'adj.', adv: 'adv.', pron: 'pron.', det: 'det.',
+    prep: 'prep.', conj: 'conj.', num: 'num.', aux: 'aux.', modal: 'modal.',
+    rel: 'rel.', interj: 'interj.', '?': '',
+  };
+  const posAbbr = (p) => POS_ABBR[p] || '';
+  const abbrPos = (abbr) => {
+    const a = String(abbr || '').toLowerCase();
+    if (/^(?:vt|vi|v)$/.test(a)) return 'v';
+    if (a === 'n') return 'n';
+    if (/^(?:a|adj)$/.test(a)) return 'adj';
+    if (/^(?:ad|adv)$/.test(a)) return 'adv';
+    if (a === 'prep') return 'prep';
+    if (a === 'conj') return 'conj';
+    if (a === 'pron') return 'pron';
+    if (a === 'num') return 'num';
+    if (a === 'aux') return 'aux';
+    if (a === 'art') return 'det';
+    if (a === 'int' || a === 'interj') return 'interj';
+    return '';
+  };
+  // 释义行拆义项：ECDICT 一行一个词性，义项之间用逗号/分号/顿号隔开
+  const splitItems = (s) => String(s || '')
+    .split(/[,，;；、]/)
+    .map((x) => x.replace(/[。.；;，,]$/, '').trim())
+    .filter((x) => x && !/^[[【]/.test(x) && x.length <= 30);
+  const parseSenses = (tr) => {
+    if (!tr) return [];
+    return String(tr)
+      .split(/\\n|\n|<br\s*\/?>/i)
+      .map((s) => s.replace(/\\[rnt]/g, ' ').replace(/\s+/g, ' ').trim())
+      .filter(Boolean)
+      .map((line) => {
+        const m = line.match(/^([a-z]{1,7})\.\s*(.+)$/i);
+        const abbr = m ? m[1].toLowerCase() + '.' : '';
+        const body = m ? m[2] : line;
+        return { abbr, pos: abbrPos(m ? m[1] : ''), items: splitItems(body) };
+      })
+      .filter((l) => l.items.length);
+  };
+
+  return {
+    wordCount: byWord.size,
+    lemmaCount: lemmaMap.size,
+    taggedCount: posMap.size,
+    /** 查高考词条：{ w, ph, tr, tag, bnc, frq, ex } 或 null */
+    lookup(word) {
+      return byWord.get(norm(word)) || null;
+    },
+    /** 查原形：只在"确实变了形"时返回值，本身即原形则返回 null */
+    lemmaOf(word) {
+      const w = norm(word);
+      const base = lemmaMap.get(w);
+      return base && base !== w ? base : null;
+    },
+    /** 是不是一个真词：高考词条或带标签词表里有它（形变表的键里有不少残缺词，不能拿来做收词标准） */
+    isWord(word) {
+      const w = norm(word);
+      return byWord.has(w) || posMap.has(w);
+    },
+    /** 收词判断：高考词表、形变表、带标签词表，任一命中即算 */
+    has(word) {
+      const w = norm(word);
+      return byWord.has(w) || lemmaMap.has(w) || posMap.has(w);
+    },
+    /** 考试标签：gk / cet4 / cet6 / ky / toefl / ielts / gre / zk，没有则空串 */
+    tagOf(word) {
+      const e = byWord.get(norm(word)) || posMap.get(norm(word));
+      return e ? e.t || e.tag || '' : '';
+    },
+    /** 标签缩写：中/高/四/六/研/托/雅/G，没有则空串 */
+    tagShort(word) {
+      const tag = this.tagOf(word);
+      if (!tag) return '';
+      const codes = tag.split(/\s+/).map((t) => TAG_LABEL[t] || '').filter(Boolean);
+      return codes.length > 4 ? codes.slice(0, 4).join('') + '+' : codes.join('');
+    },
+    /** 词性：优先高考词条，其次带标签词表（p 字段） */
+    posOf(word) {
+      const w = norm(word);
+      const e = byWord.get(w);
+      if (e && e.p) return e.p;
+      const t = posMap.get(w);
+      return t ? t.p || null : null;
+    },
+    /** 真题频次（越低越常见，0 表示缺数据） */
+    freqOf(word) {
+      const e = byWord.get(norm(word)) || posMap.get(norm(word));
+      return e ? Number(e.frq || e.f || 0) : 0;
+    },
+    /** wordfreq zipf 分数（越大越常见）；没有数据返回 0。the≈7.7，know≈6.1，tale≈4.3，permafrost≈2.8 */
+    zipfOf(word) {
+      return Number(zipfMap.get(norm(word)) || 0);
+    },
+    /**
+     * 词汇分档：'base' 基础 / 'low' 初级 / 'mid' 中级 / 'high' 高级。
+     * 四档互斥，合起来是整个 gk 词表；基础是最常用的一档（多半早就认识），高级是少见的一档。
+     * 没收录的词按高级算，不塞进基础假装简单。
+     */
+    zipfBand(word) {
+      const z = Number(zipfMap.get(norm(word)) || 0);
+      if (z > 0) return z >= BAND_ZIPF.base ? 'base' : z >= BAND_ZIPF.low ? 'low' : z >= BAND_ZIPF.mid ? 'mid' : 'high';
+      const e = byWord.get(norm(word)) || posMap.get(norm(word));
+      const rank = e ? Number(e.frq || e.f || 0) : 0;
+      if (rank > 0) return rank <= BAND_FRQ.base ? 'base' : rank <= BAND_FRQ.low ? 'low' : rank <= BAND_FRQ.mid ? 'mid' : 'high';
+      return 'high';
+    },
+    /**
+     * 纸面上那个词的档位：不在高考词表里的算 'out'（考纲外），其余走 zipfBand。
+     * 注意这是「词条层」判断，不排除功能词与专名 —— 那是选词台按 token 词性筛的。
+     */
+    bandOf(word) {
+      return /\bgk\b/.test(this.tagOf(word)) ? this.zipfBand(word) : 'out';
+    },
+    /**
+     * 默写默认问法：'c2e' 给中文写英文 / 'e2c' 给英文写中文。
+     * 规则：初中词、或 zipf ≥ 4.6 的常见词（约相当于 gk 词表里最常见的一千多个）默认让人默写拼写；
+     * 其余默认让人认义。没有 zipf 数据时退回 ECDICT 频次 ≤ 1500 的老口径。
+     */
+    examDir(word) {
+      const e = byWord.get(norm(word)) || posMap.get(norm(word));
+      if (!e) return 'e2c';
+      const tag = String(e.tag || e.t || '');
+      if (/\bzk\b/.test(tag)) return 'c2e';
+      const z = Number(zipfMap.get(norm(word)) || 0);
+      if (z > 0) return z >= 4.6 ? 'c2e' : 'e2c';
+      const rank = Number(e.frq || e.f || 0);
+      return rank > 0 && rank <= 1500 ? 'c2e' : 'e2c';
+    },
+    /** 词性英文简写：n. / v. / adj. …（纸面一律用它） */
+    posAbbr,
+    /**
+     * 义项：默认取与词性匹配的那一行，把逗号/分号隔开的义项拆成数组。
+     * items 是这一行的全部义项（编辑器里可以选更多），shown 是默认展示的前 limit 个。
+     */
+    senses(word, { pos = null, limit = 2 } = {}) {
+      const e = byWord.get(norm(word));
+      const t = posMap.get(norm(word));
+      const raw = e && e.tr ? e.tr : (t && t.g ? t.g : '');
+      const lines = parseSenses(raw);
+      if (!lines.length) return { abbr: posAbbr(pos), pos: pos || '', items: [], shown: [], more: 0 };
+      const matched = pos ? lines.find((l) => l.pos === pos) : null;
+      const line = matched || lines.find((l) => l.pos) || lines[0];
+      const items = [...new Set(line.items)];
+      return {
+        abbr: line.abbr || posAbbr(line.pos || pos),
+        pos: line.pos || pos || '',
+        items,
+        shown: items.slice(0, limit),
+        more: Math.max(0, items.length - limit),
+      };
+    },
+    /** 释义摘要：优先取与词性匹配的那一行，没有就取第一行 */
+    gloss(word, maxLen = 60, pos = null) {
+      const e = byWord.get(norm(word));
+      if (!e || !e.tr) {
+        // 高考词表里没有的词，退回带标签词表的释义首行
+        const t = posMap.get(norm(word));
+        if (!t || !t.g) return '';
+        return t.g.length > maxLen ? t.g.slice(0, maxLen) + '\u2026' : t.g;
+      }
+      // ECDICT 的释义里混着字面量 \\r、\\n（CSV 转义残留），一起清掉
+      const clean = (s) => s.replace(/\\[rnt]/g, ' ').replace(/\s+/g, ' ').trim();
+      const lines = e.tr.split(/\\n|\n|<br\s*\/?>/i).map(clean).filter(Boolean);
+      if (!lines.length) return '';
+      const matched = pos ? lines.find((l) => linePos(l) === pos) : null;
+      const first = matched || lines[0];
+      return first.length > maxLen ? first.slice(0, maxLen) + '\u2026' : first;
+    },
+  };
+}

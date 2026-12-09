@@ -1,0 +1,11 @@
+.env
+.cache/
+node_modules/
+.shot-profile/
+.probe-profile*/
+.shot-doc/
+docs/band.png
+/data/
+.DS_Store
+.probe*
+*.log

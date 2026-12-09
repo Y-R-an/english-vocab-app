@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>背诵清单</title>
+<link rel="stylesheet" href="/public/sheet.css" />
+<link rel="stylesheet" href="/public/tour.css" />
+<link rel="stylesheet" href="/public/account.css" />
+</head>
+<body>
+<div class="bar" id="bar">
+  <a class="back" href="/public/select.html">← 选词台</a>
+  <a class="back" id="back-exam" href="/public/exam.html" hidden>← 考查内容</a>
+  <div class="bar-mid">
+    <span class="count" id="count"></span>
+    <span class="fit" id="fit"></span>
+  </div>
+  <div class="bar-right">
+    <div class="seg" id="seg" role="tablist">
+      <button class="on" data-mode="recite" role="tab">背诵</button>
+      <button data-mode="dict" role="tab">默写</button>
+    </div>
+    <label class="opt" title="默写时把句子里的介词、代词、关系词也挖空，练语法">
+      <input type="checkbox" id="blank-func" checked /> 介词代词留空
+    </label>
+    <button class="ghost" id="btn-fit">重新排版</button>
+    <button class="primary" id="btn-print">打印 / 导出 PDF</button>
+  </div>
+</div>
+
+<div class="warn" id="warn" hidden></div>
+
+<div class="stage">
+  <div class="pages" id="pages">
+  <section class="page" id="page">
+    <header class="head">
+      <h1 id="title">词汇与句型背诵清单</h1>
+      <div class="sub" id="subhead"></div>
+    </header>
+    <div class="cols" id="cols">
+      <div class="col" id="colL"></div>
+      <div class="col" id="colR"></div>
+    </div>
+    <div class="col col-ruler" id="ruler" aria-hidden="true"></div>
+    <footer class="foot" id="foot"></footer>
+  </section>
+  </div>
+</div>
+
+<script type="module" src="/public/sheet.js"></script>
+<script type="module" src="/public/account.js"></script>
+</body>
+</html>

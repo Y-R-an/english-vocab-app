@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>英文分词器 · MVP</title>
+<style>
+  :root {
+    --ink: #1c1c1e; --muted: #6b6b70; --line: #e3e3e6; --bg: #fbfbfc;
+    --n: #1f6feb; --v: #b3261e; --adj: #8a5a00; --adv: #6b3fa0;
+    --prep: #0f7b6c; --conj: #6b6b70; --pron: #b13a8a; --det: #b13a8a;
+    --aux: #8a8a90; --modal: #8a8a90; --np: #4b6b2f; --unknown: #c2410c;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 24px 20px 64px; background: var(--bg); color: var(--ink);
+    font: 15px/1.6 -apple-system, "PingFang SC", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
+  }
+  header { max-width: 1080px; margin: 0 auto 18px; }
+  h1 { font-size: 20px; margin: 0 0 4px; letter-spacing: .2px; }
+  .sub { margin: 0; color: var(--muted); font-size: 13px; }
+  main { max-width: 1080px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+  textarea {
+    width: 100%; min-height: 200px; resize: vertical; padding: 12px 14px;
+    border: 1px solid var(--line); border-radius: 8px; background: #fff;
+    font: 14px/1.7 ui-monospace, "SF Mono", Menlo, Consolas, monospace; color: var(--ink);
+  }
+  textarea:focus { outline: 2px solid #cfe0ff; border-color: #9dc0ff; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
+  button {
+    padding: 7px 16px; border-radius: 7px; border: 1px solid var(--line);
+    background: #fff; color: var(--ink); font-size: 14px; cursor: pointer;
+  }
+  button:hover { background: #f2f2f5; }
+  button.primary { background: #1f6feb; border-color: #1f6feb; color: #fff; font-weight: 500; }
+  button.primary:hover { background: #1a5fd0; }
+  .sort { margin-left: auto; font-size: 13px; color: var(--muted); }
+  select { padding: 5px 8px; border-radius: 6px; border: 1px solid var(--line); background: #fff; font-size: 13px; }
+  .stats { margin: 12px 0 0; font-size: 13px; color: var(--muted); }
+  .card { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+  .card h2 { font-size: 14px; margin: 0 0 10px; display: flex; align-items: center; gap: 8px; }
+  .badge {
+    font-weight: 400; font-size: 12px; color: var(--muted);
+    background: #f2f2f5; border-radius: 999px; padding: 1px 8px;
+  }
+  table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+  th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid #f0f0f2; vertical-align: top; }
+  th { color: var(--muted); font-weight: 500; font-size: 12px; }
+  td.num { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .base { font-weight: 600; }
+  .ctx { color: var(--muted); font-size: 12.5px; }
+  .tag { display: inline-block; font-size: 11px; padding: 0 5px; border-radius: 4px; background: #eef3ff; color: #2a4b8d; letter-spacing: .5px; }
+  .gloss { color: #444; font-size: 12.5px; }
+  .pill { display: inline-block; font-size: 11.5px; padding: 0 6px; border-radius: 999px; background: #f2f2f5; color: #444; margin-right: 4px; }
+  .phrase { display: flex; flex-wrap: wrap; gap: 6px; }
+  .phrase span.item { border: 1px solid var(--line); border-radius: 7px; padding: 3px 9px; font-size: 13px; }
+  .phrase span.item b { font-weight: 600; }
+  .phrase .cnt { color: var(--muted); font-size: 12px; margin-left: 5px; }
+  .para { margin: 0 0 14px; }
+  .sent { margin: 0 0 4px; font-size: 15px; line-height: 2.0; }
+  .tok { padding: 1px 0; border-radius: 3px; }
+  .pos-v { color: var(--v); }
+  .pos-n { color: var(--n); }
+  .pos-adj { color: var(--adj); }
+  .pos-adv { color: var(--adv); }
+  .pos-prep { color: var(--prep); }
+  .pos-conj { color: var(--conj); }
+  .pos-pron, .pos-det { color: var(--pron); }
+  .pos-aux, .pos-modal { color: var(--aux); }
+  .pos-np { color: var(--np); }
+  .pos-unk { color: var(--unknown); text-decoration: underline dotted; text-underline-offset: 3px; }
+  .legend { display: flex; gap: 12px; flex-wrap: wrap; font-size: 12px; color: var(--muted); margin-bottom: 10px; }
+  .legend b { font-weight: 500; }
+  .hint { color: var(--muted); font-size: 13.5px; margin: 0; }
+  .msg { margin: 0; padding: 8px 12px; border-radius: 8px; font-size: 13.5px; }
+  .msg.err { background: #fdeceb; color: #8c1d18; }
+</style>
+</head>
+<body>
+<header>
+  <h1>英文文本分词器</h1>
+  <p class="sub">纯文本 → 段落 / 句子 / 词（词形还原 · 词性 · 字符偏移）→ 词频与短语候选。零依赖，浏览器与 Node 跑同一份代码。</p>
+</header>
+<main>
+  <section>
+    <textarea id="text" placeholder="粘贴一段英文……（支持论文段落、阅读理解原文、课文）" spellcheck="false"></textarea>
+    <div class="row">
+      <button id="run" class="primary">分析</button>
+      <button id="sample">载入示例</button>
+      <button id="clear">清空</button>
+      <label class="sort">词表排序
+        <select id="sort">
+          <option value="count">按频次</option>
+          <option value="alpha">按字母</option>
+          <option value="level">按高考频次</option>
+          <option value="pos">按词性</option>
+        </select>
+      </label>
+    </div>
+    <p id="stats" class="stats">等待输入。</p>
+  </section>
+
+  <section class="card">
+    <h2>词表 <span id="wcount" class="badge"></span></h2>
+    <div id="words"><p class="hint">分析后显示按 base 归并的词表：同一词的不同形式（use / used / using）合成一条。</p></div>
+  </section>
+
+  <section class="card">
+    <h2>短语候选 <span id="pcount" class="badge"></span></h2>
+    <div id="phrases"><p class="hint">连续实词 2–4 词组合，中间允许介词；只是候选，取舍留给后续词表阶段。</p></div>
+  </section>
+
+  <section class="card">
+    <h2>句子与标注</h2>
+    <div class="legend" id="legend"></div>
+    <div id="sentences"><p class="hint">分析后显示逐句切分与逐词词性标注，鼠标悬停可看原形与还原规则。</p></div>
+  </section>
+</main>
+<script type="module" src="/public/app.js"></script>
+</body>
+</html>

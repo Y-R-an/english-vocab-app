@@ -1,0 +1,30 @@
+// 首次使用引导的样式：四块灰色遮罩留出高亮孔，卡片浮在旁边。
+.tour-root { position: fixed; inset: 0; z-index: 9998; pointer-events: none; }
+.tour-shade { position: fixed; z-index: 9998; background: rgba(28, 24, 20, 0.55); pointer-events: auto; transition: top .28s ease, left .28s ease, width .28s ease, height .28s ease; }
+.tour-shade.full { inset: 0 !important; width: 100% !important; height: 100% !important; }
+.tour-ring { position: fixed; z-index: 9999; pointer-events: none; border: 2px solid #c26a3f; border-radius: 10px; box-shadow: 0 0 0 1px rgba(255, 255, 255, .82), 0 12px 34px rgba(0, 0, 0, .18); transition: top .28s ease, left .28s ease, width .28s ease, height .28s ease; animation: tourPulse 2.2s ease-in-out infinite; }
+@keyframes tourPulse { 0%, 100% { box-shadow: 0 0 0 1px rgba(255,255,255,.82), 0 0 0 0 rgba(194,106,63,.24); } 50% { box-shadow: 0 0 0 1px rgba(255,255,255,.92), 0 0 0 7px rgba(194,106,63,.12); } }
+.tour-target { cursor: pointer; }
+.tour-card { position: fixed; z-index: 10000; width: min(366px, calc(100vw - 32px)); box-sizing: border-box; padding: 17px 20px 15px; border: 1px solid rgba(43, 38, 33, .12); border-radius: 14px; background: #fdfaf4; color: #2b2621; box-shadow: 0 22px 60px rgba(24, 20, 16, .28); font: 13px/1.65 -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif; opacity: 0; transform: translateY(7px); transition: opacity .22s ease, transform .22s ease; pointer-events: auto; }
+.tour-card.show { opacity: 1; transform: none; }
+.tour-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
+.tour-count { font-size: 10.5px; letter-spacing: .12em; color: #a2968a; }
+.tour-exit { border: 0; background: none; padding: 0; color: #a2968a; font: inherit; font-size: 11px; cursor: pointer; }
+.tour-exit:hover { color: #6b6257; }
+.tour-title { margin: 0 0 6px; font-family: 'Songti SC', 'Noto Serif SC', Georgia, serif; font-size: 19px; font-weight: 600; line-height: 1.35; letter-spacing: .01em; }
+.tour-text { margin: 0; color: #625a50; font-size: 13px; line-height: 1.72; }
+.tour-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 14px; }
+.tour-hint { color: #b06b45; font-size: 11px; letter-spacing: .02em; }
+.tour-next, .tour-primary { display: inline-flex; align-items: center; justify-content: center; border: 1px solid #2b2621; border-radius: 9px; background: #2b2621; color: #fdfaf4; padding: 7px 15px; font: inherit; font-size: 12px; text-decoration: none; cursor: pointer; }
+.tour-next:hover, .tour-primary:hover { background: #433b32; border-color: #433b32; }
+.tour-ghost { border: 1px solid rgba(43, 38, 33, .22); border-radius: 9px; background: transparent; color: #4f473d; padding: 7px 15px; font: inherit; font-size: 12px; cursor: pointer; }
+.tour-ghost:hover { border-color: rgba(43, 38, 33, .45); }
+.tour-intro { position: fixed; inset: 0; z-index: 10001; display: grid; place-items: center; padding: 20px; box-sizing: border-box; pointer-events: none; font: 13px/1.7 -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif; }
+.tour-end-card { position: relative; z-index: 10002; width: min(470px, calc(100vw - 36px)); box-sizing: border-box; padding: 28px 30px 24px; border: 1px solid rgba(43, 38, 33, .12); border-radius: 16px; background: #fdfaf4; color: #2b2621; box-shadow: 0 28px 80px rgba(24, 20, 16, .34); pointer-events: auto; }
+.tour-end-card h3 { margin: 2px 0 8px; font-family: 'Songti SC', 'Noto Serif SC', Georgia, serif; font-size: 24px; font-weight: 600; line-height: 1.35; }
+.tour-end-card p { margin: 0 0 8px; color: #625a50; font-size: 13.5px; line-height: 1.75; }
+.tour-eyebrow { margin: 0 0 8px !important; color: #b06b45 !important; font-size: 10.5px !important; letter-spacing: .16em; }
+.tour-end-actions { display: flex; align-items: center; gap: 10px; margin-top: 18px; }
+.tour-welcome { width: min(440px, calc(100vw - 36px)); }
+@media (max-width: 640px) { .tour-card { padding: 15px 16px 13px; } .tour-title { font-size: 18px; } .tour-end-card { padding: 22px 20px 20px; } }
+@media print { .tour-root, .tour-intro { display: none !important; } }

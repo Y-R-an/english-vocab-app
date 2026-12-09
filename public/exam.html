@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>考查内容</title>
+<link rel="stylesheet" href="/public/exam.css">
+<link rel="stylesheet" href="/public/tour.css">
+<link rel="stylesheet" href="/public/account.css">
+</head>
+<body data-stage="edit">
+<div class="bar">
+  <a class="back" href="/public/select.html">← 回到选词台</a>
+  <div class="mid">
+    <span id="cnt">—</span>
+    <span class="dot">·</span>
+    <span id="stage-label">第 1 步 · 改内容</span>
+    <span class="ai-status" id="ai-status"></span>
+  </div>
+  <div class="right">
+    <div class="seg" id="seg" hidden>
+      <button data-dir="c2e">中译英</button>
+      <button data-dir="e2c">英译中</button>
+    </div>
+    <span class="pick" id="pick" hidden>已勾选 0 处</span>
+    <button class="ghost" id="all" hidden>全选</button>
+    <button class="ghost" id="none" hidden>全不选</button>
+    <button class="ghost" id="to-edit" hidden>改内容</button>
+    <button class="primary" id="to-mark">勾选考查</button>
+    <button class="primary dark" id="gen" hidden>生成清单</button>
+  </div>
+</div>
+<div class="scroll">
+  <div class="paper">
+    <header>
+      <h1>考查内容</h1>
+      <p class="sub" id="sub">—</p>
+      <p class="hint" id="hint">这份内容与选词台分开保存：改这里不会动那边的选词；从选词台再生成一次会重置成那边的结果。</p>
+    </header>
+    <section id="sec-w"></section>
+    <section id="sec-p"></section>
+    <section id="sec-s"></section>
+    <div class="empty" id="empty" hidden>
+      还没有内容。回到 <a href="/public/select.html">选词台</a> 选词、选句，再点「生成清单」。
+    </div>
+  </div>
+</div>
+<script type="module" src="/public/exam.js"></script>
+<script type="module" src="/public/account.js"></script>
+</body>
+</html>
