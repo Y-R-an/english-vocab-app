@@ -3,33 +3,26 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>考查内容</title>
+<meta name="theme-color" content="#fbf8f3" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="default" />
+<meta name="apple-mobile-web-app-title" content="Folio" />
+<meta name="format-detection" content="telephone=no" />
+<link rel="manifest" href="/manifest.webmanifest" />
+<link rel="apple-touch-icon" href="/public/icons/apple-touch-icon.png" />
+<link rel="icon" type="image/png" sizes="32x32" href="/public/icons/icon-32.png" />
+<link rel="icon" type="image/png" sizes="192x192" href="/public/icons/icon-192.png" />
+<title>考查内容 · Folio</title>
 <link rel="stylesheet" href="/public/exam.css">
-<link rel="stylesheet" href="/public/tour.css">
 <link rel="stylesheet" href="/public/account.css">
+<link rel="stylesheet" href="/public/history.css">
+<link rel="stylesheet" href="/public/flow.css">
+<link rel="stylesheet" href="/public/pagenav.css">
+<link rel="stylesheet" href="/public/action-dock.css">
+  <style>@view-transition { navigation: auto; }</style>
 </head>
 <body data-stage="edit">
-<div class="bar">
-  <a class="back" href="/public/select.html">← 回到选词台</a>
-  <div class="mid">
-    <span id="cnt">—</span>
-    <span class="dot">·</span>
-    <span id="stage-label">第 1 步 · 改内容</span>
-    <span class="ai-status" id="ai-status"></span>
-  </div>
-  <div class="right">
-    <div class="seg" id="seg" hidden>
-      <button data-dir="c2e">中译英</button>
-      <button data-dir="e2c">英译中</button>
-    </div>
-    <span class="pick" id="pick" hidden>已勾选 0 处</span>
-    <button class="ghost" id="all" hidden>全选</button>
-    <button class="ghost" id="none" hidden>全不选</button>
-    <button class="ghost" id="to-edit" hidden>改内容</button>
-    <button class="primary" id="to-mark">勾选考查</button>
-    <button class="primary dark" id="gen" hidden>生成清单</button>
-  </div>
-</div>
 <div class="scroll">
   <div class="paper">
     <header>
@@ -45,7 +38,34 @@
     </div>
   </div>
 </div>
+
+<div class="act-dock" id="exam-dock" aria-label="工具">
+  <div class="act-note" data-account><span class="ai-status" id="ai-status"></span></div>
+  <a class="act-pill act-quiet" href="/public/ai.html" title="选择云端 API 或添加自己的 Key">AI 服务</a>
+  <button class="act-pill" id="dir-toggle" type="button" hidden>中译英</button>
+  <div class="act-slot">
+    <button class="act-pill" id="stats-btn" type="button" data-pop="stats-pop" title="统计与批量勾选">
+      <span id="cnt">—</span>
+    </button>
+    <div class="act-pop" id="stats-pop" hidden>
+      <div class="act-pop-head"><b>统计</b><span id="stage-label">第 1 步 · 改内容</span></div>
+      <div class="act-line"><span>词</span><b id="pop-w">0</b></div>
+      <div class="act-line"><span>短语</span><b id="pop-p">0</b></div>
+      <div class="act-line"><span>句子</span><b id="pop-s">0</b></div>
+      <div class="act-line" id="pick-row" hidden><span>已勾选</span><b id="pick">0 处</b></div>
+      <div class="act-acts" id="bulk" hidden>
+        <button class="act-mini" id="all" type="button">全选</button>
+        <button class="act-mini" id="none" type="button">全不选</button>
+      </div>
+    </div>
+  </div>
+  <button class="act-pill act-quiet" id="to-edit" type="button" hidden>改内容</button>
+  <button class="act-pill act-primary" id="to-mark" type="button">勾选考查</button>
+  <button class="act-pill act-warm" id="gen" type="button" hidden>生成清单</button>
+</div>
+
 <script type="module" src="/public/exam.js"></script>
 <script type="module" src="/public/account.js"></script>
+<script type="module" src="/public/pwa.js"></script>
 </body>
 </html>

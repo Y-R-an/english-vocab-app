@@ -10,6 +10,7 @@ export const DEMO_TEXT = [
 export const DEMO_GLOSS = {
   relatable: { zh: '有共鸣的；可理解的', pos: 'adj' },
   redemption: { zh: '赎回；救赎', pos: 'n' },
+  powerfully: { zh: '强有力地；有力量地', pos: 'adv' },
   'starts their journey': { zh: '踏上旅程', pos: '' },
 };
 

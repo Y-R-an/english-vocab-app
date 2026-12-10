@@ -17,6 +17,10 @@
     "test": "node --test",
     "cli": "node cli.mjs",
     "mock": "node scripts/mock-llm.mjs",
-    "e2e": "node scripts/e2e-ai.mjs"
+    "e2e": "node scripts/e2e-ai.mjs",
+    "freq:build": "node scripts/build-exam-freq.mjs",
+    "freq:report": "node scripts/exam-freq-report.mjs",
+    "build:static": "node scripts/build-static.mjs",
+    "preview:static": "node scripts/serve-static.mjs"
   }
 }

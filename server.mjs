@@ -5,8 +5,8 @@ import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import {
-  PROMPT_VERSION, glossMessages, grammarMessages, translateMessages, alignMessages, phraseMessages, titleMessages,
-  parseJsonLoose, normalizeGlosses, normalizeGrammar, normalizeTranslations, normalizeAlign, normalizePhrase, normalizeTitle,
+  PROMPT_VERSION, glossMessages, grammarMessages, translateMessages, alignMessages, phraseMessages, titleMessages, correctMessages,
+  parseJsonLoose, normalizeGlosses, normalizeGrammar, normalizeTranslations, normalizeAlign, normalizePhrase, normalizeTitle, normalizeCorrection,
 } from './src/ai.js';
 import { hashPassword, verifyPassword, newToken, parseCookies, cookieFor, clearCookie, validEmail, validPassword, SESSION_DAYS } from './src/auth.js';
 import {
@@ -15,6 +15,7 @@ import {
   createOrder, publicUser, openDb, now, upsertAdmin,
 } from './src/db.js';
 import { creditsFor, usageCost, PLANS, PACKS, planOf, FREE_CREDITS } from './src/credits.js';
+import { normalizeProvider, providerCost, providerHost, isPrivateHost } from './src/providers.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 5173);
@@ -38,17 +39,26 @@ const ADMIN_EMAIL = String(process.env.ADMIN_EMAIL || DOTENV.ADMIN_EMAIL || 'adm
 const ADMIN_PASSWORD = String(process.env.ADMIN_PASSWORD || DOTENV.ADMIN_PASSWORD || '');
 const ADMIN_CREDITS = Math.max(0, Number(process.env.ADMIN_CREDITS || DOTENV.ADMIN_CREDITS || 100000));
 const SINGLE_USER = String(process.env.SINGLE_USER || DOTENV.SINGLE_USER || '1') !== '0';
-const cfg = () => ({
-  key: process.env.DEEPSEEK_API_KEY || DOTENV.DEEPSEEK_API_KEY || '',
-  base: (process.env.DEEPSEEK_BASE_URL || DOTENV.DEEPSEEK_BASE_URL || 'https://api.deepseek.com').replace(/\/+$/, ''),
-  model: process.env.DEEPSEEK_MODEL || DOTENV.DEEPSEEK_MODEL || 'deepseek-chat',
-});
+const cfg = () => {
+  const base = (process.env.DEEPSEEK_BASE_URL || DOTENV.DEEPSEEK_BASE_URL || 'https://api.deepseek.com').replace(/\/+$/, '');
+  // 重做（用户点 👎 或自动补漏）换一个更会推理的模型；只有 DeepSeek 自家端点才默认上 reasoner，
+  // 别的兼容服务商不保证有这个型号，交给 DEEPSEEK_RETRY_MODEL 显式指定，配空则退回同模型加长思考。
+  const retryModel = process.env.DEEPSEEK_RETRY_MODEL || DOTENV.DEEPSEEK_RETRY_MODEL ||
+    (/deepseek\.com/i.test(base) ? 'deepseek-reasoner' : '');
+  return {
+    key: process.env.DEEPSEEK_API_KEY || DOTENV.DEEPSEEK_API_KEY || '',
+    base,
+    model: process.env.DEEPSEEK_MODEL || DOTENV.DEEPSEEK_MODEL || 'deepseek-chat',
+    retryModel,
+  };
+};
 
 const TYPES = new Map([
   ['.html', 'text/html; charset=utf-8'],
   ['.js', 'text/javascript; charset=utf-8'],
   ['.css', 'text/css; charset=utf-8'],
   ['.json', 'application/json; charset=utf-8'],
+  ['.webmanifest', 'application/manifest+json; charset=utf-8'],
   ['.txt', 'text/plain; charset=utf-8'],
   ['.md', 'text/markdown; charset=utf-8'],
   ['.png', 'image/png'],
@@ -62,7 +72,8 @@ const DENY = [/^\/data(\/|$)/, /^\/\.env/, /^\/\.cache(\/|$)/, /^\/\.git(\/|$)/,
 function resolveSafe(rawUrl) {
   const pathname = decodeURIComponent(String(rawUrl).split('?')[0]);
   if (DENY.some((re) => re.test(pathname))) return null;
-  const rel = pathname === '/' ? 'public/home.html' : pathname.replace(/^\/+/, '');
+  // 应用只剩选词台当入口：打开就是粘贴框，没有首页
+  const rel = pathname === '/' ? 'public/select.html' : pathname.replace(/^\/+/, '');
   const abs = path.resolve(ROOT, rel);
   if (abs !== ROOT && !abs.startsWith(ROOT + path.sep)) return null;
   return abs;
@@ -106,6 +117,11 @@ function rate(key, max, ms) {
 function clientIp(req) {
   const xff = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
   return xff || req.socket.remoteAddress || '';
+}
+
+function isLoopbackIp(ip) {
+  const s = String(ip || '').replace(/^::ffff:/i, '');
+  return s === '::1' || s === '127.0.0.1' || s.startsWith('127.');
 }
 
 async function currentUser(req) {
@@ -238,21 +254,60 @@ async function cachePut(key, data) {
   } catch {}
 }
 
-async function callModel(messages, maxTokens) {
-  const { key, base, model } = cfg();
-  const r = await fetch(base + '/chat/completions', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key },
-    body: JSON.stringify({ model, messages, temperature: 0.1, max_tokens: maxTokens || 700, response_format: { type: 'json_object' } }),
-    signal: AbortSignal.timeout(45000),
-  });
-  if (!r.ok) {
-    const t = await r.text().catch(() => '');
-    throw new Error('upstream ' + r.status + ' ' + t.slice(0, 200));
+// 重做时追加的一条系统指令：说清上一轮哪里不够，否则模型会把同一个答案原样吐回来
+const RETRY_HINT = {
+  miss: '上一轮你漏掉了一些条目。这次逐条处理，每一条都必须给出结果，不许省略。',
+  bad: '用户判定上一轮的结果不准确。重新判断一遍，给出更准确的结果，不要重复上一轮的说法。',
+};
+
+function withRetryHint(messages, why) {
+  return messages.concat([{ role: 'system', content: RETRY_HINT[why] || RETRY_HINT.bad }]);
+}
+
+async function callModel(messages, maxTokens, provider = null, opts = null) {
+  const c = cfg();
+  const base = provider && provider.baseUrl ? provider.baseUrl : c.base;
+  const model = provider && provider.model ? provider.model : c.model;
+  const key = provider ? provider.apiKey : c.key;
+  const headers = { 'content-type': 'application/json' };
+  if (key) headers.authorization = 'Bearer ' + key;
+  const send = async (body) => {
+    const r = await fetch(base + '/chat/completions', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(Object.assign({ temperature: 0.1, max_tokens: maxTokens || 700 }, body)),
+      signal: AbortSignal.timeout(opts && opts.retry ? 120000 : 45000),
+    });
+    if (!r.ok) {
+      const t = await r.text().catch(() => '');
+      const err = new Error('upstream ' + r.status + ' ' + t.slice(0, 200));
+      err.status = r.status;
+      throw err;
+    }
+    const j = await r.json();
+    const content = j && j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content;
+    return { content: String(content || ''), usage: (j && j.usage) || {} };
+  };
+  if (!opts || !opts.retry) {
+    return send({ model, messages, response_format: { type: 'json_object' } });
   }
-  const j = await r.json();
-  const content = j && j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content;
-  return { content: String(content || ''), usage: (j && j.usage) || {} };
+  // 重做：先试更会推理的模型（云端才有），不行再给原模型加思考强度，最后退回普通请求——
+  // 兼容服务商对这些字段的支持参差，退到能跑为止，总比直接报错强。
+  const msgs = withRetryHint(messages, opts.retry);
+  const strong = provider ? '' : c.retryModel;
+  if (strong && strong !== model) {
+    try {
+      return await send({ model: strong, messages: msgs, temperature: 0.35, max_tokens: Math.max(maxTokens || 700, 1400) });
+    } catch (err) {
+      if (![400, 404, 422].includes(err.status)) throw err;
+    }
+  }
+  try {
+    return await send({ model, messages: msgs, temperature: 0.35, reasoning_effort: 'high' });
+  } catch (err) {
+    if (![400, 422].includes(err.status)) throw err;
+    return send({ model, messages: msgs, temperature: 0.35, response_format: { type: 'json_object' } });
+  }
 }
 
 function settle(user, task, usage) {
@@ -283,18 +338,54 @@ async function titleHistory(userId, id, text) {
 }
 
 async function handleAi(req, res, user) {
-  if (!rate('ai:' + user.id, 30, 60000)) return send(res, 429, { ok: false, error: 'too-many' });
   let body;
   try { body = JSON.parse((await readBody(req)) || '{}'); } catch { return send(res, 400, { ok: false, error: 'bad-request' }); }
-  const { key, model } = cfg();
-  if (!key) return send(res, 503, { ok: false, error: 'no-key' });
-  dbReady();
-  const fresh = userById(user.id);
-  if (fresh.credits <= 0) return send(res, 402, { ok: false, error: 'no-credits', credits: 0 });
 
+  const provider = normalizeProvider(body.provider);
+  const byok = Boolean(provider && provider.kind === 'openai-compatible');
+  // 重做：用户点 👎 或客户端发现漏项时带上来。不吃旧缓存，换更强的模型再问。
+  const retry = body.retry === 'miss' || body.retry === 'bad' ? body.retry : '';
+  const ip = clientIp(req);
+  const limitKey = user ? 'ai:u:' + user.id : 'ai:ip:' + ip;
+  if (!rate(limitKey, byok ? 60 : 30, 60000)) return send(res, 429, { ok: false, error: 'too-many' });
+
+  if (!byok) {
+    if (!user) return send(res, 401, { ok: false, error: 'login-required' });
+    const { key } = cfg();
+    if (!key) return send(res, 503, { ok: false, error: 'no-key' });
+    dbReady();
+  } else {
+    const host = providerHost(provider);
+    // 公网部署时，不能让任何登录用户借服务端访问 127.0.0.1/内网（SSRF）。
+    // 本机请求（桌面端/本地开发）仍可连 Ollama 或局域网模型。
+    if (isPrivateHost(host) && !isLoopbackIp(ip)) {
+      return send(res, 400, { ok: false, error: 'private-provider', message: '服务器不能代你访问本机或内网地址；请在本地运行，或改用公网地址' });
+    }
+    // 本机 Ollama 允许无 Key；其它地址没 Key 直接说清楚，免得 401 被当成网络错误。
+    if (!provider.apiKey && !isPrivateHost(host)) {
+      return send(res, 400, { ok: false, error: 'missing-key', message: '这个服务商需要 API Key' });
+    }
+  }
+
+  const fresh = !byok && user ? userById(user.id) : null;
+  if (!byok && fresh.credits <= 0) return send(res, 402, { ok: false, error: 'no-credits', credits: 0 });
+
+  // BYOK 的请求不落共享磁盘缓存：Key 和内容都留在本机，云端也不该拿到别人的缓存。
+  const cacheRead = byok || retry ? async () => null : cacheGet;
+  const cacheWrite = byok || retry ? async () => {} : cachePut;
+  const model = byok ? provider.model : cfg().model;
+  const retryOpt = retry ? { retry } : null;
+
+  const withMode = (obj) => Object.assign({ mode: byok ? 'byok' : 'cloud' }, obj);
+  const cached = (payload) => send(res, 200, withMode(Object.assign(
+    { ok: true, cached: true },
+    byok ? {} : { charged: 0, balance: fresh ? fresh.credits : null },
+    payload
+  )));
   const ok = (payload, usage) => {
+    if (byok) return send(res, 200, withMode(Object.assign({ ok: true, cached: false }, payload, { usage: providerCost(usage || {}, provider) })));
     const s = settle(fresh, body.task, usage || {});
-    return send(res, 200, Object.assign({ ok: true, cached: false }, payload, { charged: s.credits, balance: s.creditedUser.credits }));
+    return send(res, 200, withMode(Object.assign({ ok: true, cached: false }, payload, { charged: s.credits, balance: s.creditedUser.credits })));
   };
 
   try {
@@ -302,14 +393,28 @@ async function handleAi(req, res, user) {
       const text = String(body.text || '').replace(/\s+/g, ' ').trim().slice(0, 1600);
       if (!text) return send(res, 400, { ok: false, error: 'bad-request' });
       const ck = sha(PROMPT_VERSION + '|title|' + model + '|' + text);
-      const hit = await cacheGet(ck);
-      if (hit && hit.data) return send(res, 200, { ok: true, cached: true, title: hit.data, charged: 0, balance: fresh.credits });
-      const r = await callModel(titleMessages(text), 120);
+      const hit = await cacheRead(ck);
+      if (hit && hit.data) return cached({ title: hit.data });
+      const r = await callModel(titleMessages(text), 120, byok ? provider : null, retryOpt);
       const parsed = parseJsonLoose(r.content);
       const title = normalizeTitle(parsed);
       if (!title) return send(res, 502, { ok: false, error: 'bad-json', raw: r.content.slice(0, 300) });
-      await cachePut(ck, title);
+      await cacheWrite(ck, title);
       return ok({ title }, r.usage);
+    }
+    if (body.task === 'correct') {
+      const text = String(body.text || '').replace(/\r\n?/g, '\n').trim().slice(0, 6000);
+      if (!text) return send(res, 400, { ok: false, error: 'bad-request' });
+      const ck = sha(PROMPT_VERSION + '|correct|' + model + '|' + text);
+      const hit = await cacheRead(ck);
+      if (hit && hit.data) return cached({ data: hit.data });
+      const r = await callModel(correctMessages(text), 2200, byok ? provider : null, retryOpt);
+      const parsed = parseJsonLoose(r.content);
+      if (!parsed) return send(res, 502, { ok: false, error: 'bad-json', raw: r.content.slice(0, 300) });
+      const data = normalizeCorrection(parsed, text);
+      if (!data) return send(res, 502, { ok: false, error: 'bad-correction', raw: r.content.slice(0, 300) });
+      await cacheWrite(ck, data);
+      return ok({ data }, r.usage);
     }
     if (body.task === 'gloss') {
       const items = (Array.isArray(body.items) ? body.items : [])
@@ -318,29 +423,29 @@ async function handleAi(req, res, user) {
       if (!items.length) return send(res, 400, { ok: false, error: 'bad-request' });
       items.sort((a, b) => a.w.localeCompare(b.w));
       const ck = sha(PROMPT_VERSION + '|gloss|' + model + '|' + JSON.stringify(items));
-      const hit = await cacheGet(ck);
-      if (hit) return send(res, 200, { ok: true, cached: true, items: hit.data, charged: 0, balance: fresh.credits });
-      const r = await callModel(glossMessages(items), 600);
+      const hit = await cacheRead(ck);
+      if (hit) return cached({ items: hit.data });
+      const r = await callModel(glossMessages(items), 600, byok ? provider : null, retryOpt);
       const parsed = parseJsonLoose(r.content);
       if (!parsed) return send(res, 502, { ok: false, error: 'bad-json', raw: r.content.slice(0, 300) });
       const map = normalizeGlosses(parsed, items);
       const data = [...map.entries()].map(([w, v]) => ({ w, pos: v.pos, zh: v.zh }));
-      await cachePut(ck, data);
+      await cacheWrite(ck, data);
       return ok({ items: data }, r.usage);
     }
     if (body.task === 'grammar') {
       const sentence = String(body.sentence || '').trim().slice(0, 600);
       if (!sentence) return send(res, 400, { ok: false, error: 'bad-request' });
       const ck = sha(PROMPT_VERSION + '|grammar|' + model + '|' + sentence);
-      const hit = await cacheGet(ck);
-      if (hit) return send(res, 200, { ok: true, cached: true, data: hit.data, charged: 0, balance: fresh.credits });
-      const r = await callModel(grammarMessages(sentence), 1200);
+      const hit = await cacheRead(ck);
+      if (hit) return cached({ data: hit.data });
+      const r = await callModel(grammarMessages(sentence), 1200, byok ? provider : null, retryOpt);
       const parsed = parseJsonLoose(r.content);
       if (!parsed) return send(res, 502, { ok: false, error: 'bad-json', raw: r.content.slice(0, 300) });
       const data = normalizeGrammar(parsed, sentence);
       const main = Object.assign({}, data);
       delete main.dropped;
-      await cachePut(ck, main);
+      await cacheWrite(ck, main);
       return ok({ data: main, dropped: data.dropped }, r.usage);
     }
     if (body.task === 'phrase') {
@@ -348,14 +453,14 @@ async function handleAi(req, res, user) {
       const count = Number(body.count);
       if (!text || !Number.isInteger(count) || count < 5 || count > 40) return send(res, 400, { ok: false, error: 'bad-request' });
       const ck = sha(PROMPT_VERSION + '|phrase|' + model + '|' + count + '|' + text);
-      const hit = await cacheGet(ck);
-      if (hit) return send(res, 200, { ok: true, cached: true, data: hit.data, charged: 0, balance: fresh.credits });
-      const r = await callModel(phraseMessages(text, count), 300);
+      const hit = await cacheRead(ck);
+      if (hit) return cached({ data: hit.data });
+      const r = await callModel(phraseMessages(text, count), 300, byok ? provider : null, retryOpt);
       const parsed = parseJsonLoose(r.content);
       if (!parsed) return send(res, 502, { ok: false, error: 'bad-json', raw: r.content.slice(0, 300) });
       const data = normalizePhrase(parsed, count);
-      if (!data) return send(res, 200, { ok: true, cached: false, data: null, charged: 0, balance: fresh.credits });
-      await cachePut(ck, data);
+      if (!data) return ok({ data: null }, r.usage);
+      await cacheWrite(ck, data);
       return ok({ data }, r.usage);
     }
     if (body.task === 'translate') {
@@ -363,14 +468,14 @@ async function handleAi(req, res, user) {
         .map((s) => String(s || '').trim().slice(0, 600)).filter(Boolean).slice(0, 8);
       if (!sentences.length) return send(res, 400, { ok: false, error: 'bad-request' });
       const ck = sha(PROMPT_VERSION + '|translate|' + model + '|' + JSON.stringify(sentences));
-      const hit = await cacheGet(ck);
-      if (hit) return send(res, 200, { ok: true, cached: true, items: hit.data, charged: 0, balance: fresh.credits });
-      const r = await callModel(translateMessages(sentences), 1400);
+      const hit = await cacheRead(ck);
+      if (hit) return cached({ items: hit.data });
+      const r = await callModel(translateMessages(sentences), 1400, byok ? provider : null, retryOpt);
       const parsed = parseJsonLoose(r.content);
       if (!parsed) return send(res, 502, { ok: false, error: 'bad-json', raw: r.content.slice(0, 300) });
       const map = normalizeTranslations(parsed, sentences);
       const data = [...map.entries()].map(([i, zh]) => ({ i, zh }));
-      await cachePut(ck, data);
+      await cacheWrite(ck, data);
       return ok({ items: data }, r.usage);
     }
     if (body.task === 'align') {
@@ -378,14 +483,14 @@ async function handleAi(req, res, user) {
       const blanks = (Array.isArray(body.blanks) ? body.blanks : []).map((w) => String(w || '').trim().slice(0, 40)).filter(Boolean).slice(0, 12);
       if (!sentence || !blanks.length) return send(res, 400, { ok: false, error: 'bad-request' });
       const ck = sha(PROMPT_VERSION + '|align|' + model + '|' + sentence + '|' + JSON.stringify(blanks));
-      const hit = await cacheGet(ck);
-      if (hit) return send(res, 200, { ok: true, cached: true, data: hit.data, charged: 0, balance: fresh.credits });
-      const r = await callModel(alignMessages(sentence, blanks), 800);
+      const hit = await cacheRead(ck);
+      if (hit) return cached({ data: hit.data });
+      const r = await callModel(alignMessages(sentence, blanks), 800, byok ? provider : null, retryOpt);
       const parsed = parseJsonLoose(r.content);
       if (!parsed) return send(res, 502, { ok: false, error: 'bad-json', raw: r.content.slice(0, 300) });
       const data = normalizeAlign(parsed, blanks.length);
       if (!data) return send(res, 502, { ok: false, error: 'bad-align', raw: r.content.slice(0, 300) });
-      await cachePut(ck, data);
+      await cacheWrite(ck, data);
       return ok({ data }, r.usage);
     }
     return send(res, 400, { ok: false, error: 'bad-task' });
@@ -419,15 +524,20 @@ const server = createServer(async (req, res) => {
       return handleAuth(req, res, url);
     }
     const { user } = await currentUser(req);
+    // 静态 PWA 用这个探测「有没有后端」；接口保留，不要求 PWA 调用。
+    if (pathname === '/api/health' && req.method === 'GET') {
+      return send(res, 200, { ok: true, app: 'evs', backend: true, version: '1.0.0' });
+    }
     if (pathname === '/api/ai/status') {
       const c = cfg();
-      return send(res, 200, { ok: true, configured: Boolean(c.key), model: c.model, base: c.base, promptVersion: PROMPT_VERSION, login: Boolean(user) });
+      return send(res, 200, { ok: true, configured: Boolean(c.key), model: c.model, base: c.base, promptVersion: PROMPT_VERSION, login: Boolean(user), byok: true, cloud: Boolean(c.key) });
     }
     // 价格与充值包是公开信息，未登录也能看
     if (pathname === '/api/billing/plans' && req.method === 'GET') return handleBilling(req, res, user, url);
+    // 自带 Key 的请求不需要登录；云端模式在 handleAi 里再拦。
+    if (pathname === '/api/ai' && req.method === 'POST') return handleAi(req, res, user);
     if (!user) return send(res, 401, { ok: false, error: 'login-required' });
     if (pathname === '/api/me' && req.method === 'GET') return handleMe(req, res, user);
-    if (pathname === '/api/ai' && req.method === 'POST') return handleAi(req, res, user);
     if (pathname.startsWith('/api/history')) return handleHistory(req, res, user, url);
     if (pathname.startsWith('/api/billing')) return handleBilling(req, res, user, url);
     return send(res, 404, { ok: false, error: 'not-found' });
@@ -448,7 +558,7 @@ const server = createServer(async (req, res) => {
   const ext = path.extname(target);
   const headers = { 'content-type': TYPES.get(ext) || 'application/octet-stream', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'referrer-policy': 'same-origin' };
   if (ext === '.html') {
-    headers['content-security-policy'] = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' https://api.deepseek.com; font-src 'self' data:; frame-ancestors 'none'";
+    headers['content-security-policy'] = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; font-src 'self' data:; frame-ancestors 'none'";
   }
   res.writeHead(200, headers);
   createReadStream(target).pipe(res);

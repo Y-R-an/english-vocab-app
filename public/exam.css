@@ -26,50 +26,11 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-/* 顶栏 */
-.bar {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  gap: 18px;
-  padding: 0 20px;
-  height: 46px;
-  font-size: 12.5px;
-  color: var(--ink-2);
-  background: rgba(250, 247, 242, 0.86);
-  border-bottom: 1px solid var(--line);
-  backdrop-filter: blur(6px);
-}
-.bar .back { color: var(--ink-2); text-decoration: none; }
-.bar .back:hover { color: var(--ink); }
-.bar .mid { display: flex; align-items: center; gap: 6px; }
-.bar .dot { color: var(--ink-3); }
-.bar .right { margin-left: auto; display: flex; align-items: center; gap: 9px; flex-shrink: 0; }
-.bar .mid { min-width: 0; overflow: hidden; }
-.bar button, .bar .seg button { white-space: nowrap; }
-body[data-stage] #acct-chip.demo { display: none; }
-.bar .pick { font-size: 12px; color: var(--ink-3); }
-.bar .pick b { color: var(--ink); font-weight: 500; }
-.seg { display: flex; border: 1px solid var(--line-2); border-radius: 8px; overflow: hidden; }
-.seg button {
-  border: 0; background: transparent; color: var(--ink-2);
-  font: inherit; font-size: 12px; padding: 4px 12px; cursor: pointer;
-}
-.seg button + button { border-left: 1px solid var(--line-2); }
-.seg button.on { background: var(--ink); color: #fdfaf5; }
-button.ghost, button.primary {
-  font: inherit; font-size: 12.5px; padding: 5px 14px; border-radius: 8px;
-  cursor: pointer; transition: background 0.18s, color 0.18s, border-color 0.18s;
-}
-button.ghost { background: transparent; border: 1px solid var(--line-2); color: var(--ink-2); }
-button.ghost:hover { color: var(--ink); border-color: rgba(0, 0, 0, 0.3); }
-button.primary { background: var(--ink); border: 1px solid var(--ink); color: #fdfaf5; }
-button.primary:hover { background: #000; }
-button.primary.dark { background: var(--t-n); border-color: var(--t-n); }
-button.primary.dark:hover { filter: brightness(0.94); }
+/* 顶栏已经取消：工具都收到右下角的按钮坞（见 action-dock.css） */
 
 /* 纸面 */
-.scroll { flex: 1 1 auto; overflow: auto; padding: 24px 20px 60px; }
+/* 左边让出左上角导航（1.5vw + 42px 圆钮 + 缝），右边让出右下角按钮坞 */
+.scroll { flex: 1 1 auto; overflow: auto; padding: 24px 190px 60px calc(1.5vw + 58px); }
 .paper {
   width: min(900px, 100%);
   margin: 0 auto;
@@ -132,7 +93,7 @@ section + section { margin-top: 20px; }
 .sense-edit:focus { outline: none; border-color: rgba(0, 0, 0, 0.34); }
 .add-sense { border: 0; background: transparent; color: var(--ink-3); font-size: 13px; padding: 0 5px; cursor: pointer; }
 .add-sense:hover { color: var(--ink); }
-.bar .ai-status { margin-left: 4px; font-size: 11.5px; color: var(--ink-3); }
+.act-note .ai-status { font-size: 11.5px; color: var(--ink-3); }
 .row .del {
   flex: 0 0 auto; width: 22px; height: 22px; border: 0; border-radius: 50%;
   background: transparent; color: var(--ink-3); font: 14px/1 system-ui; cursor: pointer;
@@ -203,8 +164,29 @@ body[data-stage="mark"] .mark-row .pos { flex: 0 0 44px; text-align: center; }
 .legend { margin: 0 0 10px; font-size: 11.5px; color: var(--ink-3); }
 
 @media (max-width: 720px) {
-  .paper { padding: 24px 18px 32px; }
-  .row .en { flex-basis: 40%; }
-  .bar { gap: 10px; padding: 0 12px; }
-  .bar .mid #stage-label { display: none; }
+  body { overflow: auto; }
+  .paper { width: 100%; padding: 20px 14px 30px; border-radius: 20px; }
+  /* 手机上导航只剩一颗历史按钮，页首往下让开它，页尾给按钮坞留出可滚过的余量 */
+  .scroll { padding: 64px 12px 136px; }
+  .row { flex-wrap: wrap; gap: 4px 8px; padding: 6px 0; }
+  .row .en, .row .en-wrap { flex: 1 1 100%; }
+  .row .pos { flex: 0 0 auto; }
+  .row .senses { flex: 1 1 100%; }
+  .mark-row .en-cell { flex: 1 1 100%; }
+  .mark-row .pos { flex: 0 0 auto; }
+  .row.sent .zh-line { flex-wrap: wrap; }
 }
+
+/* 换页时这张纸由浏览器在页面之间接续（见 flow.css 的 @view-transition） */
+.paper { view-transition-name: paper; }
+
+/* 历史抽屉：抽屉 z-index 更高，纸页往右缩一让，栏位淡出（抽屉本体样式见 history.css） */
+.scroll { transition: padding-left .62s cubic-bezier(.22,.61,.36,1); }
+body.history-open .scroll { padding-left: calc(var(--hist-w) + 20px); }
+@media (max-width: 900px) {
+  body.history-open .scroll { padding-left: 20px; }
+}
+@media print {
+  body.history-open .scroll { padding-left: 20px; }
+}
+

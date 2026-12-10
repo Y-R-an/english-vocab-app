@@ -1,9 +1,23 @@
 import { segmentMarks } from '/src/ai.js';
 import { tokenizeSentence } from '/src/tokenizer.js';
 import { pickSentenceBlanks } from '/src/blanks.js';
-import { startTour, isTourActive } from './tour.js';
+import { callAi, isByok } from './ai-config.js';
+import { $, esc, readJSON } from './lib/store.js';
+import { visit } from './flow.js';
+import { mountHistoryDrawer } from './history-drawer.js';
+import { mountPageNav } from './pagenav.js';
+import { mountActionDock } from './action-dock.js';
 
-const $ = (id) => document.getElementById(id);
+mountHistoryDrawer({
+  keepCopy: false,
+  onCreate() {
+    location.href = '/public/select.html?new=1';
+  },
+  onPick(item) {
+    if (item && item.id) location.href = '/public/select.html?hist=' + encodeURIComponent(item.id);
+  },
+});
+
 const pagesWrap = $('pages');
 const page = $('page');
 const colL = $('colL');
@@ -12,14 +26,18 @@ const ruler = $('ruler');
 const cols = $('cols');
 const warn = $('warn');
 
-const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const REL_LABEL = { s: '近义', f: '同族', a: '反义', r: '相关' };
 const PC_GROUP = { n: 'n', v: 'v', adj: 'adj', adv: 'adv', pron: 'pron', det: 'other', prep: 'other', conj: 'other', num: 'other', aux: 'other', modal: 'other', rel: 'other' };
 const SENSES = 2;                  // 默认只印两条义项
 const openSenses = new Set();      // 这一份清单里点了「+N」的词
-// 词频符号：0 基础、1 初级、2 中级、3 高级、* 考纲外。挂在词名右上角，跟选词台一致。
+// 词频符号：0–3 是当前词频来源的四等分，* 是来源词表里没出现。挂在词名右上角，跟选词台一致。
+// 来源写在清单的 freq 字段里（选词台带过来），图例得跟着来源走，不然「真题词频」会解释错。
 const BAND_MARK = { base: '0', low: '1', mid: '2', high: '3', out: '*' };
-const BAND_LEGEND = '词频 0 Level 0 · 1 Level 1 · 2 Level 2 · 3 Level 3 · * Level 4';
+const BAND_LEGEND = {
+  gaokao: '真题词频 0 Level 0 · 1 Level 1 · 2 Level 2 · 3 Level 3 · * Level 4',
+  general: '通用词频 0 Level 0 · 1 Level 1 · 2 Level 2 · 3 Level 3 · * Level 4',
+};
+const bandLegend = (freq) => BAND_LEGEND[freq] || BAND_LEGEND.gaokao;
 const bandMark = (w) => (w.band && BAND_MARK[w.band]
   ? '<sup class="bm" data-band="' + w.band + '">' + BAND_MARK[w.band] + '</sup>'
   : '');
@@ -41,8 +59,7 @@ const blankZh = (text) => '<span class="blank" style="width:' + em(String(text |
 const blankZhJoin = (text) => '<span class="blank" style="width:' + em(String(text || '').length * 1.0, 7, 9.5) + '" title="' + esc(text) + '"></span>';
 const pcOf = (p) => PC_GROUP[p] || 'x';
 
-let sheet = null;
-try { sheet = JSON.parse(sessionStorage.getItem('sheet-v1') || 'null'); } catch { sheet = null; }
+const sheet = readJSON(sessionStorage, 'sheet-v1', null);
 // 考查编辑器勾过的位置：'w0:en' | 'w0:s1' | 'p2:zh' | 's3'。有它就是「按勾选挖空」，没有就退回按问法自动决定。
 const marks = sheet && Array.isArray(sheet.marks) && sheet.marks.length ? new Set(sheet.marks) : null;
 // 清单里的词 -> 档位；句子里没显式勾过词时，用它挑默认留空的几个词
@@ -91,12 +108,8 @@ async function alignOne(s, plan) {
   if (!key || AL.has(key) || alPending.has(key) || alFail.has(key)) return false;
   alPending.add(key);
   try {
-    const r = await fetch('/api/ai', {
-      method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ task: 'align', sentence: s.text, blanks: plan.blanks }),
-    });
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok || !j.ok || !j.data || !j.data.zh || !Array.isArray(j.data.spans)) { alFail.add(key); return false; }
+    const j = await callAi({ task: 'align', sentence: s.text, blanks: plan.blanks });
+    if (!j.ok || !j.data || !j.data.zh || !Array.isArray(j.data.spans)) { alFail.add(key); return false; }
     AL.set(key, { zh: j.data.zh, spans: j.data.spans });
     return true;
   } catch {
@@ -108,7 +121,6 @@ async function alignOne(s, plan) {
 }
 
 async function runAlignPass() {
-  if (isTourActive()) return;
   if (aligning || mode !== 'dict' || !sheet) return;
   aligning = true;
   try {
@@ -169,18 +181,13 @@ function orderWords(words) {
 // 清单页也自己补一次：万一是直接打开这一页（没经过考查编辑器），缺的释义/译文/句法照样补上
 async function fillMissing() {
   if (!sheet) return false;
-  try {
-    const st = await (await fetch('/api/ai/status')).json();
-    if (!st || !st.configured) return false;
-  } catch { return false; }
-  const post = async (body) => {
-    const r = await fetch('/api/ai', {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
-    });
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok || !j.ok) throw new Error(j.error || ('HTTP ' + r.status));
-    return j;
-  };
+  if (!isByok()) {
+    try {
+      const st = await (await fetch('/api/ai/status')).json();
+      if (!st || !st.configured) return false;
+    } catch { return false; }
+  }
+  const post = async (body) => callAi(body);
   const jobs = [];
   for (const w of sheet.words || []) {
     if (!w.base || (w.items || []).some((t) => String(t).trim())) continue;
@@ -558,6 +565,8 @@ function distribute(nodes) {
   colR.replaceChildren(...nodes.slice(split));
 }
 
+let printing = false;
+
 function run() {
   if (!sheet) return;
   const nodes = buildNodes();
@@ -567,6 +576,21 @@ function run() {
     return;
   }
   resetPages();
+
+  // 手机竖屏：不做 A4 双栏求解，先按单栏阅读排；打印前会重排回 A4 双栏。
+  if (!printing && window.matchMedia('(max-width: 760px)').matches) {
+    applyVars(10.5, 1.6, 2.1);
+    const narrowW = colL.getBoundingClientRect().width || page.getBoundingClientRect().width || 320;
+    ruler.replaceChildren(meas, ...nodes);
+    decideWrap(nodes, narrowW);
+    colL.replaceChildren(...nodes);
+    colR.replaceChildren();
+    warn.hidden = true;
+    $('fit').textContent = '手机单栏预览 · 字号 10.5pt';
+    if (mode === 'dict') setTimeout(runAlignPass, 0);
+    return;
+  }
+
   const avail = cols.clientHeight;
   const colW = colL.getBoundingClientRect().width || ruler.getBoundingClientRect().width;
   let chosen = null;
@@ -615,6 +639,26 @@ function run() {
   if (mode === 'dict') setTimeout(runAlignPass, 0);
 }
 
+// 打印时强制按 A4 双栏排一次，避免把手机单栏直接印成一张长纸。
+// 关键：先给 body 加 print-a4，让页面宽高在 run() 量之前就变成 210×297mm；
+// 只靠 @media print 的话，JS 量到的仍是手机宽度，会提前拆成很多两三条的小页。
+function beginPrint() {
+  if (!sheet) return;
+  printing = true;
+  document.body.classList.add('print-a4');
+  run();
+}
+
+function endPrint() {
+  if (!sheet) return;
+  printing = false;
+  document.body.classList.remove('print-a4');
+  run();
+}
+
+window.addEventListener('beforeprint', beginPrint);
+window.addEventListener('afterprint', endPrint);
+
 function head() {
   const s = sheet || {};
   const words = (s.words || []).length;
@@ -626,10 +670,8 @@ function head() {
   $('subhead').innerHTML = '<span>' + (words + phrases + sents) + ' 条</span>' +
     (src ? '<span>源文 ' + src.length + ' 字符</span>' : '') +
     '<span>' + new Date(s.createdAt || Date.now()).toLocaleDateString('zh-CN') + '</span>' +
-    (hasBand ? '<span class="legend">' + BAND_LEGEND + '</span>' : '');
+    (hasBand ? '<span class="legend">' + bandLegend(s.freq) + '</span>' : '');
   $('title').textContent = mode === 'dict' ? '词汇与句型默写清单' : '词汇与句型背诵清单';
-  // 从考查编辑器过来的清单，给一条回去改勾选的路
-  $('back-exam').hidden = !marks;
   $('foot').innerHTML = '<span>' + (mode === 'dict' ? '词汇与句型默写清单' : '词汇与句型背诵清单') + '</span><span>' + (words + phrases + sents) + ' 条</span>';
 }
 
@@ -676,35 +718,16 @@ document.getElementById('blank-func').addEventListener('change', (e) => {
   if (mode === 'dict') run();
 });
 
-$('btn-print').addEventListener('click', () => window.print());
-$('btn-fit').addEventListener('click', run);
+$('btn-print').addEventListener('click', () => {
+  // 手机端浏览器不一定派发 beforeprint：手动进入 A4 双栏，再拉起打印。
+  beginPrint();
+  window.print();
+});
 
-function startSheetTour() {
-  startTour([
-    {
-      target: '#title',
-      title: '这是背诵清单',
-      text: '双栏单页 A4，字号、行距、词距会自动往下压，尽量刚好一页；压不下去才提示拆分。',
-      advance: 'next',
-    },
-    {
-      target: '#seg button[data-mode="dict"]',
-      title: '同一份内容，切到默写',
-      text: '点「默写」：英文词留空、长句挖空，中文译文还在。背诵和默写同源同序，打印出来就是一套。',
-      advance: 'click',
-      delay: 520,
-    },
-    {
-      target: '#btn-print',
-      title: '打印 / 导出 PDF',
-      text: '浏览器直接打印成 A4。演示到这里，点「完成」就可以拿自己的文章做一份了。',
-      advance: 'next',
-      nextText: '完成',
-    },
-  ], {
-    end: { href: '/public/select.html', restart: '/public/select.html?demo=1' },
-  });
-}
+// 登记这一步；左上角导航就按它标当前页
+visit('sheet');
+mountPageNav({ active: 'sheet' });
+mountActionDock();
 
 if (!sheet) {
   head();
@@ -713,12 +736,9 @@ if (!sheet) {
 } else {
   applyMode();
   run();
-  if (!isTourActive()) {
-    // 缺释义/译文/句法的，后台补一次，补完重排；演示内容齐全，且明确不调 AI
-    fillMissing().then((changed) => { if (changed) run(); });
-  }
+  // 缺释义/译文/句法的，后台补一次，补完重排
+  fillMissing().then((changed) => { if (changed) run(); });
   // 字体加载完高度会变，重排一次
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => run());
   window.addEventListener('resize', () => { run(); });
-  if (isTourActive()) setTimeout(startSheetTour, 520);
 }

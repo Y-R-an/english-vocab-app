@@ -21,7 +21,7 @@ const send = (method, params) => new Promise((res) => { const i = ++id; pending.
 await send('Page.enable');
 await send('Emulation.setDeviceMetricsOverride', { width: Number(W), height: Number(H), deviceScaleFactor: 1, mobile: false });
 await send('Page.navigate', { url });
-await new Promise((r) => setTimeout(r, 2600));
+await new Promise((r) => setTimeout(r, 4500));
 const shot = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });
 writeFileSync(out, Buffer.from(shot.result.data, 'base64'));
 console.log('saved', out);

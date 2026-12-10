@@ -30,40 +30,7 @@ html, body {
   font-family: Georgia, "Songti SC", "Source Han Serif SC", "Noto Serif SC", serif;
 }
 
-/* ---- 屏幕上的工具条 ---- */
-.bar {
-  position: sticky;
-  top: 0;
-  z-index: 20;
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 9px 16px;
-  background: rgba(251, 249, 244, .94);
-  border-bottom: 1px solid var(--hair);
-  backdrop-filter: blur(8px);
-  font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
-  font-size: 12.5px;
-}
-.bar .back { color: var(--muted); text-decoration: none; }
-.bar .back:hover { color: var(--ink); }
-.bar-mid { display: flex; align-items: baseline; gap: 12px; margin-left: auto; margin-right: auto; }
-.bar .count { color: var(--ink); }
-.bar .fit { color: var(--muted); font-size: 11.5px; }
-.bar-right { display: flex; gap: 8px; }
-.bar button {
-  font: inherit;
-  font-size: 12.5px;
-  padding: 6px 14px;
-  border-radius: 8px;
-  border: 1px solid var(--hair);
-  background: transparent;
-  color: var(--ink);
-  cursor: pointer;
-}
-.bar button:hover { background: rgba(0, 0, 0, .045); }
-.bar button.primary { background: var(--ink); border-color: var(--ink); color: #fdfaf5; }
-.bar button.primary:hover { background: #3a362f; }
+/* 顶栏已经取消：工具都收到右下角那颗「一张纸」里（见 action-dock.css） */
 
 .warn {
   max-width: 210mm;
@@ -128,7 +95,7 @@ html, body {
 }
 .col { min-width: 0; }
 
-/* 词名右上角的词频符号：0 基础 1 初级 2 中级 3 高级 * 考纲外，档越高颜色越深 */
+/* 词名右上角的词频符号：0–3 真题词频四等分，* 是 208 篇里没出现；档越高颜色越深 */
 .wt .bm {
   font-size: .62em;
   line-height: 1;
@@ -207,19 +174,7 @@ html, body {
 .ent[data-wrap="1"] .w { display: block; white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
 .ent[data-wrap="1"] .g { display: block; padding-left: 50%; }
 
-/* ---- 背诵 / 默写切换 ---- */
-.seg { display: flex; border: 1px solid var(--hair); border-radius: 8px; overflow: hidden; }
-.seg button {
-  font-size: 12.5px;
-  padding: 6px 13px;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-}
-.seg button + button { border-left: 1px solid var(--hair); }
-.seg button.on { background: var(--ink); color: #fdfaf5; }
-.bar .opt { display: flex; align-items: center; gap: 5px; color: var(--muted); font-size: 12px; }
-.bar .opt input { margin: 0; }
+/* 背诵 / 默写切换、介词代词留空：都在「一张纸」的面板里，样式见 action-dock.css */
 
 /* 默写用的空位：下划线留白，宽度按要写的字数 */
 .blank {
@@ -317,20 +272,77 @@ html, body {
 /* ---- 打印 ---- */
 @page { size: A4; margin: 0; }
 
+@media screen and (max-width: 760px) {
+  body { overflow-x: hidden; }
+  /* 手机上导航只剩一颗历史按钮，页首往下让开它，页尾给按钮坞留出可滚过的余量 */
+  .stage { padding: 64px 0 132px; display: block; }
+  .pages { gap: 12px; align-items: stretch; }
+  .page { width: 100%; height: auto; min-height: 0; padding: 20px 16px 30px; border-radius: 18px; box-shadow: 0 6px 20px rgba(60, 48, 34, .12); }
+  .cols { display: block; overflow: visible; }
+  .col { display: block; }
+  .col-ruler { display: none; }
+  .head h1 { font-size: 20pt; }
+  .head .sub { font-size: 9pt; }
+  .head .sub .legend { margin-left: 0; }
+  .foot { margin-top: 18px; }
+}
+
+/* 手机打印时 JS 会在调用打印前给 body 加 print-a4：先把页面按 A4 双栏排好，
+   否则量到的是手机单栏高度，会提前拆成很多只有两三条的“页”。 */
+body.print-a4 { overflow: visible; background: #fff; }
+body.print-a4 .act-dock,
+body.print-a4 .warn,
+body.print-a4 .acct-toast,
+body.print-a4 .toast,
+body.print-a4 .tip { display: none !important; }
+body.print-a4 .stage { padding: 0; display: block; }
+body.print-a4 .pages { display: block; }
+body.print-a4 .page {
+  width: 210mm; height: 297mm; padding: var(--pad-t) var(--pad-x) var(--pad-b);
+  border-radius: 0; box-shadow: none; margin: 0;
+}
+body.print-a4 .cols { display: grid; grid-template-columns: 1fr 1fr; column-gap: var(--gap); overflow: hidden; }
+body.print-a4 .col { display: block; }
+body.print-a4 .col-ruler { display: block; visibility: hidden; }
+body.print-a4 .head h1 { font-size: 17pt; }
+body.print-a4 .head .sub { font-size: 8.5pt; }
+body.print-a4 .head .sub .legend { margin-left: auto; }
+
 @media print {
   html, body { background: #fff; }
-  .bar, .warn { display: none !important; }
+  .act-dock, .warn, .acct-toast, .toast, .tip { display: none !important; }
   .stage { padding: 0; display: block; }
   .pages { display: block; gap: 0; }
   .page {
     box-shadow: none;
     width: 210mm;
     height: 297mm;
+    padding: var(--pad-t) var(--pad-x) var(--pad-b);
+    border-radius: 0;
     page-break-after: always;
     break-after: page;
     margin: 0;
   }
+  .cols { display: grid; grid-template-columns: 1fr 1fr; column-gap: var(--gap); overflow: hidden; }
+  .col { display: block; }
+  .col-ruler { display: block; visibility: hidden; }
   .page:last-child { page-break-after: auto; break-after: auto; }
   .head h1 { color: #000; }
   .g .more { display: none; }
 }
+
+/* 换页时这张纸由浏览器在页面之间接续（见 flow.css 的 @view-transition） */
+.page { view-transition-name: paper; }
+
+/* 历史抽屉：纸页往右让位，但不会顶出视口（抽屉本体样式见 history.css） */
+.pages { transition: transform .62s cubic-bezier(.22,.61,.36,1); }
+body.history-open .pages {
+  transform: translateX(min(var(--hist-w), max(0px, calc((100vw - 210mm) / 2 - 28px))));
+}
+@media (max-width: 900px) {
+  body.history-open .pages { transform: none; }
+}
+@media print {
+  body.history-open .pages { transform: none; }
+}
+

@@ -3,31 +3,26 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>背诵清单</title>
+<meta name="theme-color" content="#fbf8f3" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="default" />
+<meta name="apple-mobile-web-app-title" content="Folio" />
+<meta name="format-detection" content="telephone=no" />
+<link rel="manifest" href="/manifest.webmanifest" />
+<link rel="apple-touch-icon" href="/public/icons/apple-touch-icon.png" />
+<link rel="icon" type="image/png" sizes="32x32" href="/public/icons/icon-32.png" />
+<link rel="icon" type="image/png" sizes="192x192" href="/public/icons/icon-192.png" />
+<title>背诵清单 · Folio</title>
 <link rel="stylesheet" href="/public/sheet.css" />
-<link rel="stylesheet" href="/public/tour.css" />
 <link rel="stylesheet" href="/public/account.css" />
+<link rel="stylesheet" href="/public/history.css" />
+<link rel="stylesheet" href="/public/flow.css" />
+<link rel="stylesheet" href="/public/pagenav.css" />
+<link rel="stylesheet" href="/public/action-dock.css" />
+  <style>@view-transition { navigation: auto; }</style>
 </head>
 <body>
-<div class="bar" id="bar">
-  <a class="back" href="/public/select.html">← 选词台</a>
-  <a class="back" id="back-exam" href="/public/exam.html" hidden>← 考查内容</a>
-  <div class="bar-mid">
-    <span class="count" id="count"></span>
-    <span class="fit" id="fit"></span>
-  </div>
-  <div class="bar-right">
-    <div class="seg" id="seg" role="tablist">
-      <button class="on" data-mode="recite" role="tab">背诵</button>
-      <button data-mode="dict" role="tab">默写</button>
-    </div>
-    <label class="opt" title="默写时把句子里的介词、代词、关系词也挖空，练语法">
-      <input type="checkbox" id="blank-func" checked /> 介词代词留空
-    </label>
-    <button class="ghost" id="btn-fit">重新排版</button>
-    <button class="primary" id="btn-print">打印 / 导出 PDF</button>
-  </div>
-</div>
 
 <div class="warn" id="warn" hidden></div>
 
@@ -48,7 +43,30 @@
   </div>
 </div>
 
+<div class="act-dock" id="sheet-dock" aria-label="工具">
+  <div class="act-note" data-account><span class="ai-status" id="ai-status"></span></div>
+  <a class="act-pill act-quiet" href="/public/ai.html" title="选择云端 API 或添加自己的 Key">AI 服务</a>
+  <div class="act-slot">
+    <button class="act-pill act-primary act-icon" id="paper-btn" type="button" data-pop="paper-pop" title="统计、背诵/默写、打印与导出" aria-label="清单设置">
+      <svg class="act-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h4"/></svg>
+    </button>
+    <div class="act-pop act-pop-wide" id="paper-pop" hidden>
+      <div class="act-pop-head"><b>清单</b><span id="count"></span></div>
+      <p class="act-fit" id="fit"></p>
+      <div class="act-seg" id="seg" role="tablist">
+        <button class="on" data-mode="recite" role="tab">背诵</button>
+        <button data-mode="dict" role="tab">默写</button>
+      </div>
+      <label class="act-opt" title="默写时把句子里的介词、代词、关系词也挖空，练语法">
+        <input type="checkbox" id="blank-func" checked /> 介词代词留空
+      </label>
+      <button class="act-wide-primary" id="btn-print" type="button">打印 / 导出 PDF</button>
+    </div>
+  </div>
+</div>
+
 <script type="module" src="/public/sheet.js"></script>
 <script type="module" src="/public/account.js"></script>
+<script type="module" src="/public/pwa.js"></script>
 </body>
 </html>

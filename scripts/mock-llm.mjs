@@ -54,12 +54,18 @@ const TR = {
   'Maybe that feeling comes from growing up in South Africa, where the phrase "There are children starving in Africa" was more than an uncomfortable fact at dinner time.': '也许那种感觉源自成长于南非，在那里，“非洲有孩子在挨饿”这句话，与其说是晚餐时的一句祷告，不如说是对事实的令人不安的提醒。',
 };
 
+const CORS = {
+  'access-control-allow-origin': '*',
+  'access-control-allow-methods': 'POST, OPTIONS',
+  'access-control-allow-headers': 'authorization, content-type',
+};
 const json = (res, code, obj) => {
-  res.writeHead(code, { 'content-type': 'application/json' });
+  res.writeHead(code, { 'content-type': 'application/json', ...CORS });
   res.end(JSON.stringify(obj));
 };
 
 createServer(async (req, res) => {
+  if (req.method === 'OPTIONS') { res.writeHead(204, CORS); res.end(); return; }
   if (!String(req.url).endsWith('/chat/completions')) return json(res, 404, { error: 'not found' });
   let body = '';
   for await (const c of req) body += c;
@@ -104,6 +110,15 @@ createServer(async (req, res) => {
       spans.push({ i: payload.blanks[k].i, text: chars[pos] });
     }
     out = { zh: chars.join(''), spans };
+  } else if (typeof payload.text === 'string' && payload.text.trim()) {
+    // 文档纠错：只改几个常见错字，保留原文其余部分
+    const src = String(payload.text);
+    const changes = [];
+    let text = src;
+    for (const [from, to] of [['teh', 'the'], ['recieve', 'receive'], ['enviornment', 'environment'], ['  ', ' ']]) {
+      if (text.includes(from)) { text = text.split(from).join(to); changes.push({ from, to, why: '模拟纠错' }); }
+    }
+    out = { text, changes };
   } else if (payload.words) {
     // 中间夹成分的短语：探针拖选一段 ≥5 词就认，整句开头的不认（真实模型也不会认）
     const n = Number(payload.words);

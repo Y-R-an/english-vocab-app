@@ -1,27 +1,47 @@
 // 词典层：把 ECDICT 生成的三份数据包成一个可查询对象。
-// gk.json    高考词条（带释义、音标、真题频率、例句）
-// words.json 所有带考试标签的单词（中考/高考/四六级/考研/托福/雅思/GRE），只有词性与频次
+// gk.json    高考词条（带释义、音标、词频、词形变化）
+// words.json 所有带考试标签的单词（中考/高考/四六级/考研/专四/专八/托福/雅思/GRE），
+//            带词性、全部考试标签、频次与释义首行
 // lemma.json 词形 -> 原形（18 万条）
 // 不依赖 fs —— 数据由调用方读进来（Node 用 readFile，浏览器用 fetch）。
 
-// 词汇四档的 zipf 分界：zipf 越大越常见。5.1 / 4.7 / 4.1 取 gk 词表分布的切点，
+// 旧的 zipf 四档分界：zipf 越大越常见。5.1 / 4.7 / 4.1 取 gk 词表分布的切点，
 // Level 0 599、Level 1 693、Level 2 1175、Level 3 1210，互不重叠；再加 Level 4＝不在 gk 词表里。
+// 现在选词台默认档位走 exam-freq.json 的真题词频四等分，这里只作为词频表没加载时的兜底。
 // 没有 zipf 数据时退回 ECDICT 排名（越小越常见）。
 export const BAND_ZIPF = { base: 5.1, low: 4.7, mid: 4.1 };
 export const BAND_FRQ = { base: 1200, low: 2500, mid: 6000 };
-// 纸面上的词频符号：0 Level 0 / 1 Level 1 / 2 Level 2 / 3 Level 3 / * Level 4
+// 纸面上的词频符号：0–3 是真题词频四等分，* 是 208 篇里没出现
 export const BAND_MARK = { base: '0', low: '1', mid: '2', high: '3', out: '*' };
-// 档位名用 Level 0–4：现在没有真实高考统计，别用「基础/初级」这种带承诺感的说法
+// 档位名用 Level 0–4：0–3 是出现过的词按词频排名四等分，4 是从未出现
 export const BAND_LABEL = { base: 'Level 0', low: 'Level 1', mid: 'Level 2', high: 'Level 3', out: 'Level 4' };
 // 每档一句话说明，界面上的 tooltip 与提示都用它
 export const BAND_DESC = {
-  base: '最常用的一档（zipf ≥ 5.1，约 600 词）',
-  low: '常用的一档（4.7 ≤ zipf < 5.1，约 700 词）',
-  mid: '中间一档（4.1 ≤ zipf < 4.7，约 1200 词）',
-  high: '较少见的一档（zipf < 4.1，约 1200 词）',
-  out: '不在高考词表里的词（含词库没收录的）',
+  base: '真题词频排名前 25%',
+  low: '真题词频排名 25%–50%',
+  mid: '真题词频排名 50%–75%',
+  high: '真题词频排名后 25%',
+  out: '208 篇真题里没出现（含词库没收录的）',
 };
 export const BANDS = ['base', 'low', 'mid', 'high', 'out'];
+
+// 考试标签：顺序就是界面下拉与词条标签的顺序，从低学段到高学段。
+// 专四、专八 ECDICT 没有，来自 BSD-3-Clause 的专四/专八词表（见 THIRD_PARTY_NOTICES.md）。
+export const EXAMS = [
+  { code: 'zk', label: '中考', short: '中', desc: '初中毕业与高中招生' },
+  { code: 'gk', label: '高考', short: '高', desc: '普通高等学校招生全国统一考试' },
+  { code: 'cet4', label: '四级', short: '四', desc: '大学英语四级' },
+  { code: 'cet6', label: '六级', short: '六', desc: '大学英语六级' },
+  { code: 'ky', label: '考研', short: '研', desc: '全国硕士研究生招生考试英语' },
+  { code: 'tem4', label: '专四', short: '专四', desc: '英语专业四级' },
+  { code: 'tem8', label: '专八', short: '专八', desc: '英语专业八级' },
+  { code: 'toefl', label: '托福', short: '托', desc: 'TOEFL' },
+  { code: 'ielts', label: '雅思', short: '雅', desc: 'IELTS' },
+  { code: 'gre', label: 'GRE', short: 'G', desc: 'GRE General Test' },
+];
+export const EXAM_CODES = EXAMS.map((e) => e.code);
+export const examByCode = (code) => EXAMS.find((e) => e.code === code) || null;
+export const examLabel = (code) => (examByCode(code) || {}).label || code;
 
 export function createDict({ gk = [], lemma = {}, words = {}, zipf = {} } = {}) {
   const byWord = new Map();
@@ -48,7 +68,8 @@ export function createDict({ gk = [], lemma = {}, words = {}, zipf = {} } = {}) 
     for (const [re, pos] of HEAD_POS) if (re.test(head)) return pos;
     return null;
   };
-  const TAG_LABEL = { zk: '中', gk: '高', cet4: '四', cet6: '六', ky: '研', toefl: '托', ielts: '雅', gre: 'G' };
+  const TAG_LABEL = Object.fromEntries(EXAMS.map((e) => [e.code, e.short]));
+  const EXAM_INDEX = new Map(EXAM_CODES.map((c, i) => [c, i]));
 
   // 纸面上词性一律用英文简写（用户定的口径），内部词性 key 与 ECDICT 行首缩写都往这上面归
   const POS_ABBR = {
@@ -116,16 +137,29 @@ export function createDict({ gk = [], lemma = {}, words = {}, zipf = {} } = {}) 
       const w = norm(word);
       return byWord.has(w) || lemmaMap.has(w) || posMap.has(w);
     },
-    /** 考试标签：gk / cet4 / cet6 / ky / toefl / ielts / gre / zk，没有则空串 */
+    /** 全部考试标签（空格分隔）：zk / gk / cet4 / cet6 / ky / tem4 / tem8 / toefl / ielts / gre，没有则空串 */
     tagOf(word) {
       const e = byWord.get(norm(word)) || posMap.get(norm(word));
       return e ? e.t || e.tag || '' : '';
     },
-    /** 标签缩写：中/高/四/六/研/托/雅/G，没有则空串 */
-    tagShort(word) {
+    /** 标签数组，按 EXAMS 的顺序排好；界面上的标签与考试筛选都用它 */
+    tagsOf(word) {
       const tag = this.tagOf(word);
-      if (!tag) return '';
-      const codes = tag.split(/\s+/).map((t) => TAG_LABEL[t] || '').filter(Boolean);
+      if (!tag) return [];
+      const set = new Set(tag.split(/\s+/).filter(Boolean));
+      return [...set].sort((a, b) => {
+        const ia = EXAM_INDEX.has(a) ? EXAM_INDEX.get(a) : 99;
+        const ib = EXAM_INDEX.has(b) ? EXAM_INDEX.get(b) : 99;
+        return ia - ib || a.localeCompare(b);
+      });
+    },
+    /** 是否带某个考试标签，例如 hasExam('abandon','cet6') */
+    hasExam(word, code) {
+      return this.tagsOf(word).includes(code);
+    },
+    /** 标签缩写：中/高/四/六/研/专四/专八/托/雅/G，最多 4 个，多了加 + */
+    tagShort(word) {
+      const codes = this.tagsOf(word).map((t) => TAG_LABEL[t] || '').filter(Boolean);
       return codes.length > 4 ? codes.slice(0, 4).join('') + '+' : codes.join('');
     },
     /** 词性：优先高考词条，其次带标签词表（p 字段） */
@@ -159,7 +193,8 @@ export function createDict({ gk = [], lemma = {}, words = {}, zipf = {} } = {}) 
       return 'high';
     },
     /**
-     * 纸面上那个词的档位：不在高考词表里的算 'out'（考纲外），其余走 zipfBand。
+     * 旧 zipf 档位：不在高考词表里的算 'out'，其余走 zipfBand。
+     * 现在只作为 exam-freq.json 没加载时的兜底；正常档位在选词台按真题词频四等分算。
      * 注意这是「词条层」判断，不排除功能词与专名 —— 那是选词台按 token 词性筛的。
      */
     bandOf(word) {

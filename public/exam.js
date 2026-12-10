@@ -3,15 +3,30 @@
 // 只有点「生成清单」时才把它写回 sheet-v1，交给 sheet.html 排版。
 import { tokenizeSentence } from '/src/tokenizer.js';
 import { pickSentenceBlanks } from '/src/blanks.js';
-import { startTour, isTourActive } from './tour.js';
+import { callAi, isByok } from './ai-config.js';
+import { saveHistory, deriveTitle } from './local-history.js';
+import { $, esc, readJSON } from './lib/store.js';
+import { visit } from './flow.js';
+import { mountHistoryDrawer } from './history-drawer.js';
+import { mountPageNav } from './pagenav.js';
+import { mountActionDock } from './action-dock.js';
 
-const $ = (id) => document.getElementById(id);
+mountHistoryDrawer({
+  // 这一页的内容在生成清单时就落库了，新建只需回选词台，不用再问「保留吗」
+  keepCopy: false,
+  onCreate() {
+    location.href = '/public/select.html?new=1';
+  },
+  onPick(item) {
+    if (item && item.id) location.href = '/public/select.html?hist=' + encodeURIComponent(item.id);
+  },
+});
+
 const EXAM_KEY = 'exam-v1';
 const SHEET_KEY = 'sheet-v1';
-const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const PC = { n: 'n', v: 'v', adj: 'adj', adv: 'adv', pron: 'pron', det: 'other', prep: 'other', conj: 'other', num: 'other', aux: 'other', modal: 'other', rel: 'other', interj: 'other' };
 const pcOf = (p) => PC[p] || 'x';
-// 词频符号：0 基础、1 初级、2 中级、3 高级、* 考纲外，跟清单页同一套
+// 词频符号：0–3 按来源词频四等分，* 是没出现（高考=208 篇真题，通用=未收录）
 const BAND_MARK = { base: '0', low: '1', mid: '2', high: '3', out: '*' };
 const bandMark = (band, title) => (band && BAND_MARK[band]
   ? '<sup class="bm" data-band="' + band + '" title="' + esc(title || '词频符号 ' + BAND_MARK[band]) + '">' + BAND_MARK[band] + '</sup>'
@@ -22,13 +37,15 @@ let stage = 'edit';
 
 // ---------- 数据 ----------
 function blank() {
-  return { v: 1, createdAt: new Date().toISOString(), source: '', dir: 'c2e', words: [], phrases: [], sentences: [], marks: {} };
+  return { v: 1, createdAt: new Date().toISOString(), source: '', dir: 'c2e', freq: 'gaokao', words: [], phrases: [], sentences: [], marks: {} };
 }
 
 function fromSheet(s) {
   const out = blank();
   out.createdAt = s.createdAt || out.createdAt;
   out.source = s.source || '';
+  // 词频来源跟着这份清单走，清单页的图例靠它区分通用/高考
+  out.freq = s.freq || 'gaokao';
   out.words = (s.words || []).map((w, i) => ({
     uid: 'w' + i,
     base: w.base || '',
@@ -41,6 +58,9 @@ function fromSheet(s) {
     via: w.via ? { rel: w.via.rel, from: w.via.from } : null,
     // 词频档跟着内容走，纸面上的 0/1/2/3/* 靠它
     band: w.band || null,
+    // 考试标签与真题频次也原样带过去，纸面以后要印时不用再查词库
+    tags: Array.isArray(w.tags) ? w.tags : [],
+    freq: w.freq || null,
   }));
   out.words = sortWords(out.words);
   out.phrases = (s.phrases || []).map((p, i) => ({ uid: 'p' + i, text: p.text || '', zh: p.zh || '' }));
@@ -59,12 +79,10 @@ function migrate(o) {
 }
 
 function load() {
-  try {
-    const o = JSON.parse(sessionStorage.getItem(EXAM_KEY) || 'null');
-    if (o && Array.isArray(o.words)) return migrate(o);
-  } catch { /* 读不出来就重建 */ }
-  let s = null;
-  try { s = JSON.parse(sessionStorage.getItem(SHEET_KEY) || 'null'); } catch { s = null; }
+  // 先认上次编辑的副本；没有副本才从选词台那份清单重建
+  const o = readJSON(sessionStorage, EXAM_KEY, null);
+  if (o && Array.isArray(o.words)) return migrate(o);
+  const s = readJSON(sessionStorage, SHEET_KEY, null);
   return s ? fromSheet(s) : blank();
 }
 
@@ -79,16 +97,9 @@ const AI = { configured: null, busy: 0 };
 let fillTimer = 0;
 let pendingRender = false;
 
-async function callAi(body) {
-  const res = await fetch('/api/ai', {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
-  });
-  const j = await res.json().catch(() => ({}));
-  if (!res.ok || !j.ok) throw new Error(j.error || ('HTTP ' + res.status));
-  return j;
-}
 
 async function aiCheck() {
+  if (isByok()) { AI.configured = true; paintAi(); return; }
   try {
     const res = await fetch('/api/ai/status');
     const j = await res.json();
@@ -294,22 +305,25 @@ function render() {
   const total = count();
   document.body.dataset.stage = stage;
   $('cnt').textContent = exam.words.length + ' 词 · ' + exam.phrases.length + ' 短语 · ' + exam.sentences.length + ' 句';
-  $('stage-label').textContent = stage === 'edit' ? '第 1 步 · 改内容' : '第 2 步 · 勾选要考的部分';
+  $('pop-w').textContent = exam.words.length;
+  $('pop-p').textContent = exam.phrases.length;
+  $('pop-s').textContent = exam.sentences.length;
+  $('stage-label').textContent = stage === 'edit' ? '第 1 步 · 改内容' : '第 2 步 · 勾选';
   $('sub').innerHTML = total + ' 条' + (exam.source ? ' · 源文 ' + String(exam.source).replace(/\s+/g, ' ').trim().length + ' 字符' : '');
   $('empty').hidden = total > 0;
 
-  $('seg').hidden = stage !== 'mark';
-  $('pick').hidden = stage !== 'mark';
-  $('all').hidden = stage !== 'mark';
-  $('none').hidden = stage !== 'mark';
-  $('to-edit').hidden = stage !== 'mark';
-  $('to-mark').hidden = stage !== 'edit';
-  $('gen').hidden = stage !== 'mark';
+  const mark = stage === 'mark';
+  $('dir-toggle').hidden = !mark;
+  $('dir-toggle').textContent = exam.dir === 'c2e' ? '中译英' : '英译中';
+  $('pick-row').hidden = !mark;
+  $('bulk').hidden = !mark;
+  $('to-edit').hidden = !mark;
+  $('to-mark').hidden = mark;
+  $('gen').hidden = !mark;
 
-  if (stage === 'mark') {
-    for (const b of $('seg').querySelectorAll('button')) b.classList.toggle('on', b.dataset.dir === exam.dir);
+  if (mark) {
     const n = Object.keys(exam.marks).filter((k) => exam.marks[k]).length;
-    $('pick').innerHTML = '已勾选 <b>' + n + '</b> 处';
+    $('pick').textContent = n + ' 处';
     $('hint').textContent = '灰色虚线框住的就是要考的部分，点一下取消，再点一下勾回来。以「一个英文词 / 一个中文词」为一组，所以可以只考词，也可以只考某个义项。';
   } else {
     $('hint').textContent = '这份内容与选词台分开保存：改这里不会动那边的选词；从选词台再生成一次会重置成那边的结果。词、词性、释义、短语、句子都能直接改，行可以删，也可以自己加。';
@@ -552,7 +566,7 @@ document.querySelector('.paper').addEventListener('click', (e) => {
   }
 });
 
-// ---------- 顶栏 ----------
+// ---------- 右下角按钮坞 ----------
 $('to-mark').addEventListener('click', () => {
   if (!count()) return;
   // 第一次进勾选，按默认问法铺一遍；之后保留用户的手工勾选
@@ -567,10 +581,9 @@ $('to-edit').addEventListener('click', () => {
   render();
 });
 
-$('seg').addEventListener('click', (e) => {
-  const b = e.target.closest('button[data-dir]');
-  if (!b) return;
-  exam.dir = b.dataset.dir;
+// 一颗按钮管方向：点一下中译英 ⇄ 英译中，勾选按新方向重铺
+$('dir-toggle').addEventListener('click', () => {
+  exam.dir = exam.dir === 'c2e' ? 'e2c' : 'c2e';
   applyDefault(exam.dir);
   save();
   render();
@@ -593,13 +606,9 @@ $('none').addEventListener('click', () => {
   render();
 });
 
-// 历史栏的临时标题：先用文章第一句顶着，服务端随后会用 AI 换成中文目录标题
+// 本地历史标题：先用文章第一句顶着；以后可以在历史列表里再改。
 function fallbackHistoryTitle(p) {
-  const src = String(p.source || '').replace(/\s+/g, ' ').trim();
-  const first = (src.match(/^.*?[.!?](?=\s|$)/) || [src])[0].trim();
-  const words = first.split(/\s+/).filter(Boolean);
-  const short = words.slice(0, 9).join(' ');
-  return (short || '未命名清单') + (words.length > 9 ? '…' : '');
+  return deriveTitle(p);
 }
 
 function payload() {
@@ -607,10 +616,11 @@ function payload() {
     uid: w.uid, base: w.base.trim(), pos: w.pos, abbr: w.abbr.trim(),
     items: w.senses.map((s) => s.t), on: w.senses.map((s) => Boolean(s.on)),
     ai: w.ai, depth: w.depth, via: w.via, band: w.band || null,
+    tags: Array.isArray(w.tags) ? w.tags : [], freq: w.freq || null,
   }));
   const marks = Object.keys(exam.marks).filter((k) => exam.marks[k]);
   return {
-    v: 1, createdAt: exam.createdAt, source: exam.source, dir: exam.dir,
+    v: 1, createdAt: exam.createdAt, source: exam.source, dir: exam.dir, freq: exam.freq || 'gaokao',
     words,
     phrases: exam.phrases.filter((p) => p.text.trim()).map((p) => ({ uid: p.uid, text: p.text.trim(), zh: p.zh.trim(), ai: Boolean(p.zh) })),
     sentences: exam.sentences.filter((s) => s.text.trim()).map((s) => ({ uid: s.uid, text: s.text.trim(), zh: s.zh, grammar: s.grammar })),
@@ -627,66 +637,19 @@ $('gen').addEventListener('click', async () => {
     alert('浏览器存不下这份清单，先少选一些');
     return;
   }
-  // 存一份到账号历史；失败不拦跳转
+  // 历史存在这台设备上；存不下也不拦着出纸。
   try {
-    const res = await fetch('/api/history', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        kind: 'sheet',
-        title: fallbackHistoryTitle(p),
-        autoTitle: true,
-        payload: p,
-      }),
-      signal: AbortSignal.timeout(2000),
-    });
-    if (res.status === 409) alert('历史记录已满。去主页删掉旧记录，或订阅扩容；这份清单仍会打开。');
-  } catch {}
+    saveHistory({ title: fallbackHistoryTitle(p), payload: p });
+  } catch (err) {
+    console.warn('本地历史没存下：', err);
+  }
   location.href = '/public/sheet.html?mode=dict';
 });
 
-function startExamTour() {
-  startTour([
-    {
-      target: '#to-mark',
-      title: '先核对内容',
-      text: '词、词性、释义、短语、句子都能直接改，行也能删。这份副本和选词台分开保存。点「勾选考查」继续。',
-      advance: 'click',
-      delay: 400,
-    },
-    {
-      target: '#seg button[data-dir="e2c"]',
-      title: '选问法：中译英还是英译中',
-      text: '默认中译英，留英文。点「英译中」，右侧就换成留中文；每个词、每条义项还能单独再点。',
-      advance: 'click',
-      delay: 400,
-    },
-    {
-      target: '#sec-w .mark-row .unit.en',
-      title: '点一下，灰虚线就框住',
-      text: '框住的就是要考的部分，以「一个英文词 / 一个中文词」为一组；再点一下取消。左边词和右边义项可以分开考。',
-      advance: 'click',
-      delay: 420,
-    },
-    {
-      target: '#gen',
-      title: '生成默写清单',
-      text: '勾完点这里。同一份内容会先出默写卷；到清单页切「背诵」，就是答案齐全的背诵清单。',
-      advance: 'click',
-      terminal: true,
-    },
-  ], {
-    end: { href: '/public/select.html', restart: '/public/select.html?demo=1' },
-  });
-}
+// 登记这一步；左上角导航就按它标当前页
+visit('exam');
+mountPageNav({ active: 'exam' });
+mountActionDock();
 
 render();
-if (isTourActive()) {
-  AI.configured = false;
-  paintAi();
-  const st = $('ai-status');
-  if (st) st.textContent = '演示模式 · 不调用 AI';
-  setTimeout(startExamTour, 360);
-} else {
-  aiCheck().then(() => queueAiFill(250));
-}
+aiCheck().then(() => queueAiFill(250));

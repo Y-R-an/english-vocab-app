@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="theme-color" content="#fbf8f3" />
+<meta name="format-detection" content="telephone=no" />
+<link rel="icon" type="image/png" sizes="32x32" href="/public/icons/icon-32.png" />
+<link rel="icon" type="image/png" sizes="192x192" href="/public/icons/icon-192.png" />
+<title>法律信息 · Folio</title>
+<link rel="stylesheet" href="/public/plain.css" />
+</head>
+<body>
+<a class="plain-back" href="/public/select.html" aria-label="返回选词台">
+  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 5 7.5 12l7 7"/></svg>
+</a>
+
+<main class="plain-page">
+  <article class="plain-card plain-prose">
+    <h1>法律信息</h1>
+    <p class="plain-lead">Folio 是本地优先的小工具：清单和 API Key 默认留在你的设备上。这里说明数据来源、许可和边界。</p>
+
+    <h2>数据来源与许可</h2>
+    <p>词库与联想数据来自以下项目，完整许可文本见仓库根目录的 THIRD_PARTY_NOTICES.md。</p>
+    <ul>
+      <li>ECDICT 英汉词典，MIT License，Copyright (c) 2022 Yan。</li>
+      <li>KyleBing/english-vocabulary 考试词表，BSD-3-Clause，Copyright (c) 2022–2026 KyleBing。</li>
+      <li>WordNet 3.0 / wordnet-db，Princeton University 许可，用于相近词与同族词。</li>
+      <li>wordfreq，Apache-2.0，用于通用词频兜底。</li>
+      <li>高考真题语料 rainewhk/gaokao，Apache-2.0；上游 README 另写“仅供研究、不应用于商业目的”，本项目只保存统计结果，不保存原文。商用前需自行确认。</li>
+    </ul>
+
+    <h2>隐私</h2>
+    <p>历史清单、主题、AI 服务商配置和 API Key 存在浏览器的 localStorage 里，不会自动上传。AI 释义、语法、译文和文档纠错只会发给你在「AI 服务」里选择的那个服务商；如果部署了后端并启用云端 API，请求才会发给本应用的后端。</p>
+    <p>换浏览器、清站点数据或卸载 PWA 都会让本地历史消失。重要清单建议先导出 PDF。</p>
+
+    <h2>使用边界</h2>
+    <p>清单用于个人复习，不替代教材、老师或考试院的官方材料。词频和语法标注是统计与模型结果，可能有错；考查前请自己核一遍。</p>
+
+    <h2>反馈</h2>
+    <p>问题、错词、许可疑问可以发到 <a href="https://github.com/Y-R-an/english-vocab-app/issues" target="_blank" rel="noopener">GitHub Issues</a>。</p>
+
+    <p class="ver">Folio · 项目名：清单工坊 · 最后更新：2026-12-10</p>
+  </article>
+</main>
+<script type="module" src="/public/legal.js"></script>
+</body>
+</html>

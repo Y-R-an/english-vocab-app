@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="theme-color" content="#fbf8f3" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="default" />
+<meta name="apple-mobile-web-app-title" content="Folio" />
+<meta name="format-detection" content="telephone=no" />
+<link rel="manifest" href="/manifest.webmanifest" />
+<link rel="apple-touch-icon" href="/public/icons/apple-touch-icon.png" />
+<link rel="icon" type="image/png" sizes="32x32" href="/public/icons/icon-32.png" />
+<link rel="icon" type="image/png" sizes="192x192" href="/public/icons/icon-192.png" />
+<title>AI 服务 · Folio</title>
+<link rel="stylesheet" href="/public/ai.css" />
+<link rel="stylesheet" href="/public/plain.css" />
+</head>
+<body>
+<a class="plain-back" href="/public/select.html" aria-label="返回选词台">
+  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 5 7.5 12l7 7"/></svg>
+</a>
+
+<main class="plain-page">
+  <section class="plain-card">
+    <section class="intro">
+      <h1>用云端，还是用自己的 Key</h1>
+      <p>云端走本应用的账号与积分；自带 Key 直接连你选的服务商，不扣积分，只显示这次用了多少 tokens（填了单价才估算金额）。</p>
+    </section>
+
+    <section class="modes" id="modes">
+      <button class="mode" data-id="cloud">
+        <span class="mode-top"><b>云端 API</b><i class="pill">默认</i></span>
+        <span class="mode-note">用应用内置的 DeepSeek；登录后按积分扣费，余额显示在选词台右下。</span>
+      </button>
+    </section>
+
+    <section class="saved">
+      <div class="saved-head"><h2>我的服务商</h2><button class="ghost" id="add">+ 添加</button></div>
+      <div id="list" class="list"></div>
+      <p class="empty" id="empty">还没有添加。可以先用云端，或者加一个自己的 Key。</p>
+    </section>
+
+    <form class="form" id="form" hidden>
+      <div class="form-head"><h2 id="form-title">添加服务商</h2><button type="button" class="x" id="close">×</button></div>
+      <label>预置<select id="preset"></select></label>
+      <label>名称<input id="label" maxlength="40" placeholder="例如：我的 DeepSeek" /></label>
+      <label>接口地址<input id="baseUrl" spellcheck="false" placeholder="https://api.deepseek.com" /></label>
+      <label>模型<input id="model" spellcheck="false" placeholder="deepseek-chat" /></label>
+      <label>API Key<input id="apiKey" type="password" spellcheck="false" autocomplete="off" placeholder="sk-..." /></label>
+      <div class="row2">
+        <label>输入单价（¥/百万 token）<input id="priceIn" type="number" min="0" step="0.01" placeholder="可留空" /></label>
+        <label>输出单价（¥/百万 token）<input id="priceOut" type="number" min="0" step="0.01" placeholder="可留空" /></label>
+      </div>
+      <p class="hint" id="preset-note"></p>
+      <p class="warn">Key 只存在这个浏览器的 localStorage 里，不会写进清单、不会上传到服务器日志；公共电脑上不要保存。桌面版和手机版之后会换成本机安全存储。</p>
+      <div class="actions"><button type="button" class="ghost" id="cancel">取消</button><button type="submit" class="primary">保存并使用</button></div>
+    </form>
+  </section>
+</main>
+<script type="module" src="/public/ai.js"></script>
+<script type="module" src="/public/pwa.js"></script>
+</body>
+</html>

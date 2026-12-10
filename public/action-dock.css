@@ -1,0 +1,223 @@
+/* 右下角「圆角矩形」按钮坞：考查 / 清单两页共用。
+   跟选词台那颗方形控件坞是一套材质（半透白 + 1px 细边 + 软阴影），
+   只是这边是横向拉长的胶囊，竖排一列，主按钮压在最下面。
+   面板一律往左弹，别越出右边：出纸的按钮都在右下角。 */
+.act-dock {
+  position: fixed;
+  right: 1.5vw;
+  bottom: 2.6vh;
+  z-index: 45;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 9px;
+  font-family: -apple-system, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+}
+.act-note {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-height: 15px;
+  font-size: 11px;
+  color: #a2968a;
+}
+.act-slot {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 9px;
+}
+.act-pill {
+  height: 42px;
+  min-width: 150px;
+  padding: 0 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 1px solid rgba(0, 0, 0, .1);
+  border-radius: 14px;
+  background: rgba(255, 252, 248, .9);
+  color: #3a332b;
+  font: inherit;
+  font-size: 12.5px;
+  letter-spacing: .01em;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 6px 18px rgba(90, 70, 50, .08);
+  transition: background-color .22s, color .22s, border-color .22s, transform .22s, box-shadow .22s;
+}
+.act-pill:hover {
+  background: #fffdf9;
+  transform: translateY(-1px);
+  box-shadow: 0 10px 24px rgba(90, 70, 50, .14);
+}
+.act-pill:active { transform: translateY(0) scale(.97); }
+.act-pill:focus-visible { outline: 2px solid rgba(28, 26, 23, .35); outline-offset: 2px; }
+.act-pill[hidden] { display: none; }
+.act-pill .act-ico {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+/* 只有图标的那颗（清单页「一张纸」）：压成正方，不占横向位置 */
+.act-icon { min-width: 42px; width: 42px; padding: 0; }
+.act-primary { background: #2b2621; border-color: #2b2621; color: #fbf8f3; }
+.act-primary:hover { background: #000; color: #fff; }
+.act-warm { background: #b0651c; border-color: #b0651c; color: #fdfaf5; }
+.act-warm:hover { background: #9c5816; }
+.act-quiet { background: rgba(255, 252, 248, .62); color: #6b6258; }
+
+/* 面板：贴在按钮左边，底边对齐 */
+.act-pop {
+  position: absolute;
+  right: calc(100% + 12px);
+  bottom: 0;
+  width: 268px;
+  padding: 15px 16px 14px;
+  border: 1px solid rgba(0, 0, 0, .08);
+  border-radius: 16px;
+  background: #fdfbf7;
+  color: #2b2621;
+  box-shadow: 0 26px 64px -30px rgba(58, 42, 28, .5), 0 2px 8px rgba(58, 42, 28, .06);
+  transform-origin: bottom right;
+  animation: actPop .18s cubic-bezier(.22, .61, .36, 1);
+}
+.act-pop[hidden] { display: none; }
+.act-pop-wide { width: 292px; }
+@keyframes actPop {
+  from { opacity: 0; transform: translateY(6px) scale(.97); }
+  to { opacity: 1; transform: none; }
+}
+.act-pop-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+  font-size: 12px;
+  color: #8b8377;
+}
+.act-pop-head b { color: #2b2621; font-weight: 600; font-size: 13px; }
+.act-line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 4px 0;
+  font-size: 12.5px;
+  color: #6b6258;
+  border-bottom: 1px solid rgba(0, 0, 0, .055);
+}
+.act-line:last-of-type { border-bottom: 0; }
+.act-line b { color: #2b2621; font-weight: 600; font-variant-numeric: tabular-nums; }
+.act-acts { display: flex; gap: 8px; margin-top: 12px; }
+.act-acts[hidden] { display: none; }
+.act-mini {
+  flex: 1 1 0;
+  height: 32px;
+  border: 1px solid rgba(0, 0, 0, .14);
+  border-radius: 9px;
+  background: transparent;
+  color: #3a332b;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition: background-color .18s, border-color .18s;
+}
+.act-mini:hover { background: rgba(0, 0, 0, .045); }
+.act-mini[hidden] { display: none; }
+
+/* 清单页那块「一张纸」的面板：统计 → 背诵/默写 → 留空选项 → 打印 */
+.act-fit {
+  margin: -2px 0 12px;
+  font-size: 11.5px;
+  line-height: 1.7;
+  color: #8b8377;
+}
+.act-seg {
+  display: flex;
+  margin: 0 0 11px;
+  border: 1px solid rgba(0, 0, 0, .14);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.act-seg button {
+  flex: 1 1 0;
+  padding: 7px 0;
+  border: 0;
+  background: transparent;
+  color: #6b6258;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition: background-color .18s, color .18s;
+}
+.act-seg button + button { border-left: 1px solid rgba(0, 0, 0, .1); }
+.act-seg button:hover { background: rgba(0, 0, 0, .045); }
+.act-seg button.on { background: #2b2621; color: #fbf8f3; }
+.act-opt {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0 0 13px;
+  font-size: 12px;
+  color: #6b6258;
+  cursor: pointer;
+}
+.act-opt input { margin: 0; }
+.act-wide-primary {
+  width: 100%;
+  height: 38px;
+  border: 1px solid #2b2621;
+  border-radius: 10px;
+  background: #2b2621;
+  color: #fbf8f3;
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: background-color .18s;
+}
+.act-wide-primary:hover { background: #000; }
+
+/* 手机：竖排一列会压住正文，改成压在底部的一条横坞，按钮自动折行 */
+@media screen and (max-width: 760px) {
+  .act-dock {
+    left: 10px;
+    right: 10px;
+    bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    padding: 9px;
+    border-radius: 18px;
+    background: rgba(255, 252, 248, .84);
+    -webkit-backdrop-filter: blur(10px);
+    backdrop-filter: blur(10px);
+    box-shadow: 0 10px 30px rgba(90, 70, 50, .13);
+  }
+  .act-note { order: 0; flex: 1 1 100%; justify-content: flex-start; min-height: 0; font-size: 10.5px; }
+  .act-slot { order: 1; flex-direction: row; align-items: center; gap: 8px; }
+  .act-pill { min-width: 0; height: 38px; padding: 0 13px; border-radius: 12px; font-size: 12px; }
+  .act-pop {
+    right: 0;
+    left: auto;
+    bottom: calc(100% + 10px);
+    width: min(292px, calc(100vw - 24px));
+    transform-origin: bottom right;
+  }
+}
+
+@media print {
+  .act-dock { display: none !important; }
+}

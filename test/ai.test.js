@@ -4,6 +4,7 @@ import {
   parseJsonLoose, normalizeGlosses, normalizeGrammar, segmentMarks, clauseClass, GRAMMAR_CATS,
   translateMessages, normalizeTranslations, alignMessages, normalizeAlign,
   phraseMessages, normalizePhrase, titleMessages, normalizeTitle,
+  correctMessages, normalizeCorrection,
 } from '../src/ai.js';
 
 const SENT = 'People who generate tales of struggle and redemption from their own lives appear to have much better mental health.';
@@ -24,6 +25,29 @@ test('titleMessages 把原文放进 user，并要求 JSON 标题', () => {
   const body = JSON.parse(msgs[1].content);
   assert.equal(body.text.length, 1600);
   assert.match(body.text, /^Everyone knows/);
+});
+
+test('文档纠错只收合理长度，保留换行，丢掉空改动', () => {
+  const src = 'Everyone knows what makes a good story.\nOur hero starts their journey.';
+  const obj = {
+    text: 'Everyone knows what makes a good story.\nOur hero starts their journey.',
+    changes: [{ from: 'good', to: 'good', why: '' }, { from: '', to: '', why: '空' }],
+  };
+  const fixed = normalizeCorrection(obj, src);
+  assert.equal(fixed.text, src);
+  assert.equal(fixed.changes.length, 1);
+  assert.equal(normalizeCorrection({ text: '太短' }, src), null);
+  assert.equal(normalizeCorrection({ text: 'x'.repeat(200) }, src), null);
+  assert.equal(normalizeCorrection(null, src), null);
+  const fenced = normalizeCorrection({ text: '```\n' + src + '\n```' }, src);
+  assert.equal(fenced.text, src);
+});
+
+test('correctMessages 把原文放进 user，并要求 JSON 全文', () => {
+  const msgs = correctMessages('x'.repeat(7000));
+  assert.equal(msgs.length, 2);
+  assert.match(msgs[0].content, /不要改写/);
+  assert.equal(JSON.parse(msgs[1].content).text.length, 6000);
 });
 
 test('parseJsonLoose 能剥掉代码围栏和客套话', () => {

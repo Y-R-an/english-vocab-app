@@ -1,6 +1,8 @@
 .env
 .cache/
 node_modules/
+dist-static/
+folio-static*.zip
 .shot-profile/
 .probe-profile*/
 .shot-doc/

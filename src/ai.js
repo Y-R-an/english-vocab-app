@@ -126,6 +126,44 @@ export function normalizeTitle(obj) {
   return s.length >= 4 ? s : '';
 }
 
+// 文档纠错：OCR/输入错误只改明显的字面问题，不改写、不润色
+export function correctMessages(text) {
+  return [
+    {
+      role: 'system',
+      content: [
+        '你是高中英语教研员，负责校对 OCR 或手工输入的英文文本。',
+        '只改明显的错误：拼写、大小写、标点、同音或形近词、明显的漏字/多字。',
+        '不要改写、润色、缩写、扩写，不要调整句子结构，不要换同义词；保留原文的换行和段落。',
+        '没有需要改的地方就原样返回。',
+        '只输出 JSON：{"text":"校对后的完整文本","changes":[{"from":"原文片段","to":"改后片段","why":"不超过 20 字的理由"}]}。',
+        'changes 最多 20 条；from/to 必须是文本里的连续片段，不要解释整篇。',
+      ].join(''),
+    },
+    { role: 'user', content: JSON.stringify({ text: String(text || '').slice(0, 6000) }) },
+  ];
+}
+
+// 纠错结果要守住长度和空值；模型改写太狠或返回空，就当这次纠错失败。
+export function normalizeCorrection(obj, original) {
+  const orig = String(original || '').replace(/\r\n?/g, '\n').trim();
+  let text = String((obj && (obj.text || obj.t)) || '').replace(/\r\n?/g, '\n').trim();
+  text = text.replace(/^\s*\`\`\`[a-zA-Z]*\s*/, '').replace(/\s*\`\`\`\s*$/, '').trim();
+  if (!orig || !text) return null;
+  if (text.length < orig.length * 0.5 || text.length > orig.length * 2) return null;
+  const raw = obj && Array.isArray(obj.changes) ? obj.changes : [];
+  const changes = [];
+  for (const it of raw) {
+    const from = String((it && it.from) || '').slice(0, 160);
+    const to = String((it && it.to) || '').slice(0, 160);
+    const why = String((it && it.why) || '').slice(0, 60);
+    if (!from && !to) continue;
+    changes.push({ from, to, why });
+    if (changes.length >= 20) break;
+  }
+  return { text, changes };
+}
+
 // 背句清单要能对上中文：逐句给译文，术语照原意，不许加解释
 export function translateMessages(sentences) {
   return [
@@ -261,6 +299,17 @@ export function parseJsonLoose(text) {
 
 export const clean = (v) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim();
 
+// 模型给的片段两端经常挂着句读和空白（", which they…"、"the tale, "）：底色不该画到标点上。
+// 定位到原文之后再往里收一圈，只留真正的词句；收完是空的就当这条没给。
+const EDGE_PUNCT = /[\s.,;:!?'"“”‘’()\[\]{}<>—–\-…、，。；：！？（）【】《》“”‘’]/;
+export function trimSpan(text, start, end) {
+  let s = start;
+  let e = end;
+  while (s < e && EDGE_PUNCT.test(text[s])) s++;
+  while (e > s && EDGE_PUNCT.test(text[e - 1])) e--;
+  return e > s ? { start: s, end: e } : null;
+}
+
 export function normalizeGlosses(obj, asked) {
   const out = new Map();
   const items = obj && Array.isArray(obj.items) ? obj.items : [];
@@ -287,9 +336,11 @@ export function normalizeGrammar(obj, sentence) {
   for (const c of clauses) {
     const frag = clean(c && c.text);
     if (!frag) { res.dropped++; continue; }
-    const start = text.indexOf(frag);
-    if (start < 0) { res.dropped++; continue; }
-    const end = start + frag.length;
+    const at = text.indexOf(frag);
+    if (at < 0) { res.dropped++; continue; }
+    const span = trimSpan(text, at, at + frag.length);
+    if (!span) { res.dropped++; continue; }
+    const { start, end } = span;
     if (spans.some((s) => start < s.end && end > s.start)) { res.dropped++; continue; }
     spans.push({ start, end });
     const marker = clean(c.marker);
@@ -301,7 +352,7 @@ export function normalizeGrammar(obj, sentence) {
     res.clauses.push({
       type: CLAUSE_TYPES[c.type] ? c.type : '其他',
       cls: clauseClass(c.type),
-      text: frag,
+      text: text.slice(start, end),
       start,
       end,
       marker,
@@ -321,9 +372,11 @@ export function normalizeGrammar(obj, sentence) {
     if (res.points.length >= 5) break;
     const frag = clean(p && p.text);
     if (!frag || frag.length > 200) { res.dropped++; continue; }
-    const start = text.indexOf(frag);
-    if (start < 0) { res.dropped++; continue; }
-    const end = start + frag.length;
+    const at = text.indexOf(frag);
+    if (at < 0) { res.dropped++; continue; }
+    const span = trimSpan(text, at, at + frag.length);
+    if (!span) { res.dropped++; continue; }
+    const { start, end } = span;
     if (res.points.some((x) => x.start === start && x.end === end && x.cat === catKey(p.cat))) continue;
     const cat = catKey(p.cat) || catKey(p.type) || 'pattern';
     const type = clean(p.type).slice(0, 16) || GRAMMAR_CATS[cat];
@@ -333,7 +386,7 @@ export function normalizeGrammar(obj, sentence) {
       cat,
       cls: 'g-' + cat,
       type,
-      text: frag,
+      text: text.slice(start, end),
       start,
       end,
       marker,

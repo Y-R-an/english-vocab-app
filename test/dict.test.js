@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { createDict } from '../src/dict.js';
+import { createDict, EXAMS, examLabel } from '../src/dict.js';
 import { lemmatize } from '../src/lemmatize.js';
 import { tokenizeDocument, extractWords } from '../src/tokenizer.js';
 
@@ -12,7 +12,7 @@ test('词库文件可加载', async () => {
   const [gk, lemma, words] = await Promise.all([load('gk.json'), load('lemma.json'), load('words.json')]);
   dict = createDict({ gk, lemma, words });
   assert.ok(dict.wordCount > 3000, '高考词条应在 3000 条以上，实际 ' + dict.wordCount);
-  assert.ok(dict.taggedCount > 10000, '带标签词应过万，实际 ' + dict.taggedCount);
+  assert.ok(dict.taggedCount > 17000, '带标签词应过一万七，实际 ' + dict.taggedCount);
   assert.ok(dict.lemmaCount > 100000, '形变条目应过十万，实际 ' + dict.lemmaCount);
 });
 
@@ -37,6 +37,22 @@ test('释义与标签', () => {
   assert.match(dict.gloss('study', 40), /学习/);
   assert.equal(dict.tagShort('study').includes('高'), true, 'study 应有高考标签，实际 ' + dict.tagShort('study'));
   assert.equal(dict.lookup('zzzznotaword'), null);
+});
+
+test('考试标签：中考到专八都认得，按学段排序', () => {
+  assert.equal(EXAMS.length, 10);
+  assert.equal(examLabel('zk'), '中考');
+  assert.equal(examLabel('tem8'), '专八');
+  assert.equal(examLabel('gre'), 'GRE');
+  assert.deepEqual(dict.tagsOf('abandon'), ['gk', 'cet4', 'cet6', 'ky', 'tem4', 'tem8', 'toefl', 'gre']);
+  assert.deepEqual(dict.tagsOf('internship'), ['tem8']);
+  assert.deepEqual(dict.tagsOf('moth'), ['tem4', 'tem8', 'toefl']);
+  assert.deepEqual(dict.tagsOf('zzzznotaword'), []);
+  assert.equal(dict.hasExam('abandon', 'cet6'), true);
+  assert.equal(dict.hasExam('abandon', 'zk'), false);
+  assert.equal(dict.hasExam('internship', 'tem8'), true);
+  assert.equal(dict.tagShort('abandon'), '高四六研+', '超过 4 个标签时只留前四个，实际 ' + dict.tagShort('abandon'));
+  assert.equal(dict.tagShort('internship'), '专八');
 });
 
 test('带词典分词后未定词性显著下降', () => {
