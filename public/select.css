@@ -767,7 +767,7 @@ html[data-tools] body.flow-select #stage[data-editing]:not([data-stacked]) {
   flex-basis:calc(100% - var(--bar-height,56px) - 96px);
 }
 .flow-select #stage[data-editing][data-stacked][data-keyboard] #paper {
-  flex-basis:calc(100% - 76px);
+  flex-basis:calc(100% - 74px);
 }
 #stage[data-editing] #reading-divider {visibility:hidden;pointer-events:none}
 #stage[data-editing] #rail > [inert] {visibility:hidden}
@@ -805,8 +805,35 @@ html[data-input=mouse] .edit-bar button:hover,.edit-bar button:is([aria-pressed=
 }
 #stage[data-stacked] .edit-bar button {min-width:44px;scroll-snap-align:start}
 #stage[data-keyboard] {
-  --frame-height:calc(var(--editor-height) - 16px);
-  --frame-top:calc(var(--editor-top) + 8px);
+  --editor-inset:max(6px,calc(var(--safe-t) - var(--editor-top) + 4px));
+  --frame-top:calc(var(--editor-top) + var(--editor-inset));
+  --frame-height:calc(var(--editor-height) - var(--editor-inset) - 6px);
+}
+html[data-tools=bottom] #stage[data-keyboard] {
+  --frame-height:calc(var(--editor-height) - var(--editor-inset) - var(--bar-height) - 16px);
+}
+html[data-tools=bottom] body.flow-select:not(.print-a4):has(#stage[data-keyboard]) #pagenav {
+  --bar-inset:calc(var(--keyboard-inset) + 8px);
+  bottom:var(--bar-inset);
+}
+html[data-tools=side] body.flow-select:not(.print-a4):has(#stage[data-keyboard]) #pagenav {
+  top:max(var(--safe-t),calc(var(--keyboard-top) + 6px));
+  bottom:calc(var(--keyboard-inset) + 6px);
+  height:auto;max-height:var(--bar-length);
+}
+#stage[data-keyboard] #source-editor {
+  --text-start:12px;
+  --float-clearance:2lh;
+}
+@media (orientation:landscape) and (any-pointer:coarse) {
+  #stage[data-editing] #source-editor {--float-clearance:3lh}
+}
+@media (any-pointer:coarse), (max-width:1024px) {
+  /* Small AA settings must not trigger Safari's automatic focus zoom. */
+  #stage[data-editing] #src {
+    font-size:max(16px,calc(clamp(17px,1.55vw,25px) * var(--reading-scale,1)));
+    -webkit-text-size-adjust:100%;
+  }
 }
 
 #edit-choice {width:min(470px,94vw);max-height:90dvh;overflow:auto}

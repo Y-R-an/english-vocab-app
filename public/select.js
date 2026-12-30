@@ -2954,24 +2954,57 @@ function setEditorTools(active){
   if(active)editBar.scrollLeft=editBar.scrollTop=0;
   fitEditor();
 }
+let fitFrame=0, caretFrame=0;
+function revealEditorCaret(){
+  caretFrame=0;
+  const src=$('src'), selection=window.getSelection();
+  if(!editMode || !view.active || !selection?.isCollapsed || !selection.rangeCount ||
+      !src.contains(selection.anchorNode))return;
+  const line=selection.getRangeAt(0).getBoundingClientRect();
+  if(!line.height)return;
+  const bounds=src.getBoundingClientRect();
+  const gap=Math.min(bounds.height*.2, line.height*1.5);
+  if(line.bottom>bounds.bottom-gap)src.scrollTop+=line.bottom-bounds.bottom+gap;
+  else if(line.top<bounds.top+4)src.scrollTop+=line.top-bounds.top-4;
+}
+function queueCaret(){
+  if(!caretFrame)caretFrame=requestAnimationFrame(revealEditorCaret);
+}
 function fitEditor(){
-  const viewport=window.visualViewport;
-  const stage=$('stage');
-  // On iOS the keyboard can shrink only the visual viewport. Keep both
-  // the editable text and the rail in that viewport without resizing the app.
-  if(editMode && viewport && viewport.scale===1 && innerHeight-viewport.height>90){
+  cancelAnimationFrame(fitFrame);
+  fitFrame=0;
+  const viewport=window.visualViewport, stage=$('stage');
+  // Keep zoom gestures available. A pinched viewport is not a keyboard.
+  const keyboard=editMode && view.active && viewport && Math.abs(viewport.scale-1)<.02
+    && innerHeight-viewport.height>90;
+  if(keyboard){
     stage.style.setProperty('--editor-height',viewport.height+'px');
     stage.style.setProperty('--editor-top',viewport.offsetTop+'px');
-    stage.setAttribute('data-keyboard','');
+    document.documentElement.style.setProperty('--keyboard-top',viewport.offsetTop+'px');
+    document.documentElement.style.setProperty('--keyboard-inset',Math.max(0,innerHeight-viewport.height-viewport.offsetTop)+'px');
+    stage.toggleAttribute('data-keyboard',true);
+    queueCaret();
   }else if(stage.hasAttribute('data-keyboard')){
     stage.removeAttribute('data-keyboard');
     stage.style.removeProperty('--editor-height');
     stage.style.removeProperty('--editor-top');
+    document.documentElement.style.removeProperty('--keyboard-top');
+    document.documentElement.style.removeProperty('--keyboard-inset');
   }
 }
-if(window.visualViewport)for(const event of ['resize','scroll']){
-  view.listen(visualViewport,event,()=>{if(editMode)fitEditor()},{passive:true});
+function queueEditorFit(){
+  if(editMode && view.active && !fitFrame)fitFrame=requestAnimationFrame(fitEditor);
 }
+if(window.visualViewport)for(const event of ['resize','scroll']){
+  view.listen(visualViewport,event,queueEditorFit,{passive:true});
+}
+view.listen(window,'resize',queueEditorFit,{passive:true});
+view.listen($('src'),'input',()=>{if($('stage').hasAttribute('data-keyboard'))queueCaret()});
+view.signal.addEventListener('abort',()=>{
+  cancelAnimationFrame(fitFrame);
+  cancelAnimationFrame(caretFrame);
+},{once:true});
+let portraitHintShown=false;
 function beginEdit(mode, blank) {
   if (following) setFollowing(false);
   resetFix();
@@ -2984,8 +3017,11 @@ function beginEdit(mode, blank) {
   editor.write(blank ? '' : state.doc?.text || '', blank ? [] : state.sourceStyles);
   originalRows = editor.read();
   $('src').scrollTop=0;
-  $('src').focus();
-  if (AI.configured) setFixState('分析前将自动纠错');
+  $('src').focus({preventScroll:true});
+  if(!portraitHintShown && navigator.maxTouchPoints && innerWidth>innerHeight && innerHeight<600){
+    portraitHintShown=true;
+    notify('竖屏输入可看到更多正文'+(AI.configured?' · 分析前将自动纠错':''),3200);
+  }else if (AI.configured) setFixState('分析前将自动纠错');
 }
 function openTextEditor(blank=false) {
   if(editMode){$('src').focus();return}
@@ -3211,6 +3247,7 @@ view.leave = () => {
   saveDraftNow();
 };
 view.resume = resized => {
+  queueEditorFit();
   restoreActions();
   const [w,h,font]=view.docSize;
   if(resized || view.repaint || w!==docEl.offsetWidth || h!==docEl.offsetHeight || font!==getComputedStyle(docEl).fontSize){

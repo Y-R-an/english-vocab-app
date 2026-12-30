@@ -127,6 +127,32 @@ try{
           bar.scrollWidth<=bar.clientWidth+1 && bar.scrollHeight<=bar.clientHeight+1);
     })()`),'editor toolbar placement at '+w);
   }
+  // Simulate the visual viewport shrinking independently of the layout viewport.
+  await run(`document.getElementById('stage').style.setProperty('--reading-scale','.72');
+    document.getElementById('src').focus();
+    document.execCommand('insertText',false,'Folio editor test. '.repeat(140))`);
+  for(const [w,h,visible,offset] of [[393,852,480,0],[393,852,440,35],[852,393,172,0]]){
+    await resize(w,h);
+    await run(`Object.defineProperties(visualViewport,{
+      height:{configurable:true,value:${visible}},offsetTop:{configurable:true,value:${offset}}
+    });visualViewport.dispatchEvent(new Event('resize'))`);
+    await sleep(420);
+    assert.ok(await run(`(()=>{
+      const src=document.getElementById('src'), box=src.getBoundingClientRect();
+      const bar=document.getElementById('pagenav').getBoundingClientRect();
+      const tools=document.getElementById('edit-bar').getBoundingClientRect();
+      const caret=getSelection().getRangeAt(0).getBoundingClientRect();
+      return parseFloat(getComputedStyle(src).fontSize)>=16 &&
+        bar.bottom<=visualViewport.offsetTop+visualViewport.height &&
+        caret.bottom<=box.bottom && caret.top>=box.top &&
+        (innerWidth>innerHeight ? tools.bottom<=box.bottom : tools.bottom<=bar.top);
+    })()`),'keyboard and caret placement at '+w);
+  }
+  await run(`delete visualViewport.height;delete visualViewport.offsetTop;
+    visualViewport.dispatchEvent(new Event('resize'));
+    document.getElementById('stage').style.removeProperty('--reading-scale')`);
+  await sleep(100);
+  assert.ok(await run("!document.querySelector('#stage[data-keyboard]')"));
   await run("document.getElementById('edit-cancel').click()");
   assert.ok(await run("document.querySelector('#edit-bar').hidden && !document.querySelector('#rail-scroll').inert"));
   console.log('Mobile touch, controls, divider, rotation and restore passed');
