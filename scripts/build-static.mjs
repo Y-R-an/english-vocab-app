@@ -30,6 +30,8 @@ for (const id of subjectIds) {
 await rm(join(out, 'public', 'index.html'), { force: true });
 await rm(join(out, 'public', 'app.js'), { force: true });
 
+await cp(join(root, 'THIRD_PARTY_NOTICES.md'), join(out, 'third_party_notices.md'));
+
 for (const f of ['_headers', '404.html', 'robots.txt']) {
   await cp(join(deploy, f), join(out, f));
 }

@@ -11,3 +11,5 @@ docs/band.png
 .DS_Store
 .probe*
 *.log
+
+.netlify/
