@@ -757,13 +757,24 @@ dialog::backdrop { background: rgba(40,32,24,.35); }
   --text-start:clamp(18px,4dvh,42px);
 }
 #source-editor[hidden],#scroll[hidden],.edit-bar[hidden],.edit-bar [hidden] {display:none!important}
-#rail[data-editing] {container-type:inline-size}
-#rail[data-editing] > [inert] {visibility:hidden}
+/* Editing uses only the space the controls need. Preserve the reader's split. */
+html[data-tools] body.flow-select #stage[data-editing]:not([data-stacked]) {
+  --rail-gap:16px;
+  --rail-width:72px;
+  --frame-width:calc(var(--columns) - var(--rail-width));
+}
+.flow-select #stage[data-editing][data-stacked] #paper {
+  flex-basis:calc(100% - var(--bar-height,56px) - 96px);
+}
+.flow-select #stage[data-editing][data-stacked][data-keyboard] #paper {
+  flex-basis:calc(100% - 76px);
+}
+#stage[data-editing] #reading-divider {visibility:hidden;pointer-events:none}
+#stage[data-editing] #rail > [inert] {visibility:hidden}
 .edit-bar {
   display:flex;align-items:center;gap:3px;position:absolute;z-index:9;
   box-sizing:border-box;padding:5px;overflow:auto;overscroll-behavior:contain;
-  border-radius:999px;border:1px solid var(--tool-line);background:var(--tool-surface);
-  box-shadow:var(--tool-shadow);font:500 14px/1.2 var(--serif);
+  font:500 14px/1.2 var(--serif);
   scrollbar-width:none;scroll-padding:5px;
 }
 .edit-bar::-webkit-scrollbar {display:none}
@@ -779,7 +790,7 @@ html[data-input=mouse] .edit-bar button:hover,.edit-bar button:is([aria-pressed=
 .edit-bar #ok {background:var(--surface-dark,#383838);color:white}
 #stage:not([data-stacked]) .edit-bar {
   flex-direction:column;inset:0;margin:auto auto auto 0;
-  width:88px;height:max-content;max-height:calc(100% - 16px);
+  width:100%;height:max-content;max-height:calc(100% - 16px);
   touch-action:pan-y pinch-zoom;scroll-snap-type:y proximity;
 }
 #stage:not([data-stacked]) .edit-bar button {width:100%;padding:0 3px;scroll-snap-align:start}
@@ -789,21 +800,15 @@ html[data-input=mouse] .edit-bar button:hover,.edit-bar button:is([aria-pressed=
   #stage:not([data-stacked]) .edit-bar {gap:0}
 }
 #stage[data-stacked] .edit-bar {
-  inset:16px 0 auto;margin-inline:auto;width:max-content;max-width:100%;
+  inset:10px 0 auto;margin-inline:auto;width:max-content;max-width:100%;
   touch-action:pan-x pinch-zoom;scroll-snap-type:x proximity;
 }
 #stage[data-stacked] .edit-bar button {min-width:44px;scroll-snap-align:start}
-/* Keep the previous list as an inert reference only when it has room. */
-@container (min-width:350px) {
-  #stage:not([data-stacked]) #rail[data-editing] > [inert] {
-    visibility:visible;opacity:.42;margin-left:108px;
-  }
-}
 #stage[data-keyboard] {
   --frame-height:calc(var(--editor-height) - 16px);
   --frame-top:calc(var(--editor-top) + 8px);
 }
-#stage[data-stacked][data-keyboard] #paper {max-height:calc(100% - 84px)}
+
 #edit-choice {width:min(470px,94vw);max-height:90dvh;overflow:auto}
 #edit-choice .dlg-in {box-sizing:border-box;width:100%;padding:clamp(15px,4vw,22px);overflow-wrap:anywhere}
 #edit-choice .dlg-row {flex-wrap:wrap;gap:8px}

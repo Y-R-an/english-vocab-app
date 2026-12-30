@@ -121,7 +121,8 @@ try{
     assert.ok(await run(`(()=>{
       const bar=document.querySelector('#edit-bar'), paper=document.querySelector('#paper').getBoundingClientRect();
       const rect=bar.getBoundingClientRect(), vertical=innerWidth>innerHeight;
-      return !bar.closest('[inert]') && (vertical ? rect.left>paper.right : rect.top>paper.bottom)
+      return !bar.closest('[inert]') && getComputedStyle(bar).boxShadow==='none'
+        && (vertical ? rect.left>paper.right && rect.width<=76 && paper.width>innerWidth*.6 : rect.top>paper.bottom && paper.height>innerHeight*.6)
         && (innerWidth===320 ? bar.scrollWidth>bar.clientWidth :
           bar.scrollWidth<=bar.clientWidth+1 && bar.scrollHeight<=bar.clientHeight+1);
     })()`),'editor toolbar placement at '+w);

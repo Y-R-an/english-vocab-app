@@ -2950,7 +2950,7 @@ let editMode = '', originalRows, blankRequested = false;
 function setEditorTools(active){
   editBar.hidden=!active;
   railBar.inert=railScrollEl.inert=active;
-  railEl.toggleAttribute('data-editing',active);
+  $('stage').toggleAttribute('data-editing',active);
   if(active)editBar.scrollLeft=editBar.scrollTop=0;
   fitEditor();
 }

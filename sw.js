@@ -1,5 +1,5 @@
 // Folio 的 PWA service worker：外壳立即装好；词库在后台补，API 永不走缓存。
-const CACHE = 'evs-pwa-v122';
+const CACHE = 'evs-pwa-v123';
 const SHELL = [
   '/public/spring.js','/public/guide.js','/public/vocabulary.js','/public/approval.js','/public/workspace.js','/public/contact.js','/public/toolbar.js','/public/toolbar.css',
   '/public/ambient.js','/public/light-field.js','/public/ledger.js','/public/custom.js','/public/reading.js',
