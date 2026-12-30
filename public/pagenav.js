@@ -1,9 +1,11 @@
-// 左上角圆形导航栈：历史记录 → 选词 → 考查 → 清单。
-// 历史那颗按钮本来就是页面上已有的 #hist-toggle（抽屉按 id 绑定监听），
-// 这里只把它搬进栈顶，再往下补三个链接，别的地方不动。
+// 历史、首页各自独立，学习流程的三个链接共享导航底板。
 import { $ } from './lib/store.js';
 
 const LINKS = [
+  {
+    key: 'home', href: '/public/select.html?paste=1', label: '粘贴新文本',
+    icon: '<path d="M4.5 10.6 12 4.4l7.5 6.2v9H4.5z" /><path d="M9.4 19.6v-5.2h5.2v5.2" />',
+  },
   {
     key: 'select', href: '/public/select.html', label: '选词',
     icon: '<path d="M6 3.6 18.4 11l-5.1 1.5-1.6 5.3z" />',
@@ -19,7 +21,17 @@ const LINKS = [
 ];
 
 export function mountPageNav({ active = '' } = {}) {
-  if (document.getElementById('pagenav')) return null;
+  const existing = $('pagenav');
+  if (existing) {
+    const prev = existing.querySelector('[aria-current]');
+    const next = existing.querySelector('[href="/public/'+active+'.html"]');
+    if (prev && next && prev !== next) {
+      prev.removeAttribute('aria-current');
+      next.setAttribute('aria-current','page');
+      next.parentElement.style.setProperty('--step', [...next.parentElement.children].indexOf(next));
+    }
+    return existing;
+  }
   const nav = document.createElement('nav');
   nav.className = 'pagenav';
   nav.id = 'pagenav';
@@ -28,14 +40,20 @@ export function mountPageNav({ active = '' } = {}) {
   const toggle = $('hist-toggle');
   if (toggle) nav.append(toggle);
 
-  nav.insertAdjacentHTML('beforeend', LINKS.map((it) => {
+  function link(it) {
     const on = it.key === active ? ' aria-current="page"' : '';
-    return '<a class="pagenav-link" href="' + it.href + '" title="' + it.label + '"' + on + '>' +
+    const home = it.key === 'home' ? ' pagenav-home' : '';
+    return '<a class="pagenav-link' + home + '" href="' + it.href + '" title="' + it.label + '"' + on + '>' +
       '<svg viewBox="0 0 24 24" aria-hidden="true">' + it.icon + '</svg>' +
       '<span class="pagenav-sr">' + it.label + '</span>' +
       '</a>';
-  }).join(''));
+  }
+  const [home, ...steps] = LINKS;
+  nav.insertAdjacentHTML('beforeend', link(home) +
+    '<div class="pagenav-steps" role="group" aria-label="学习流程">' +
+    steps.map(link).join('') + '</div>');
 
+  nav.querySelector('.pagenav-steps').style.setProperty('--step',steps.findIndex(it=>it.key===active));
   document.body.append(nav);
   return nav;
 }

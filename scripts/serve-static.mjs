@@ -27,6 +27,9 @@ createServer(async (req, res) => {
     const url = new URL(req.url || '/', 'http://localhost');
     let pathname = decodeURIComponent(url.pathname);
     if (pathname.startsWith('/api/')) return send(res, 404, 'not found');
+    if (pathname === '/') pathname = '/index.html';
+    const subject = pathname.match(/^\/subject\/([^/]+)\/?$/);
+    if (subject) pathname = '/subject/' + subject[1] + '/index.html';
     if (pathname.endsWith('/')) pathname += 'index.html';
     const file = resolve(root, '.' + pathname);
     if (!file.startsWith(root + '/')) return send(res, 403, 'forbidden');
@@ -46,7 +49,8 @@ createServer(async (req, res) => {
       'Cache-Control': cache,
       'X-Content-Type-Options': 'nosniff',
       'Referrer-Policy': 'strict-origin-when-cross-origin',
-      'Content-Security-Policy': CSP,
+      'Content-Security-Policy': ['/public/ai.html','/public/legal.html'].includes(pathname)
+        ? CSP.replace("frame-ancestors 'none'", "frame-ancestors 'self'") : CSP,
     });
     res.end(body);
   } catch (err) {

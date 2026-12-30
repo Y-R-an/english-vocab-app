@@ -3,35 +3,44 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<meta name="theme-color" content="#fbf8f3" />
+<meta name="theme-color" content="#ffffff" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="default" />
 <meta name="apple-mobile-web-app-title" content="Folio" />
 <meta name="format-detection" content="telephone=no" />
+<link rel="modulepreload" href="/public/workspace.js">
+<link rel="modulepreload" href="/public/sheet.js">
 <link rel="manifest" href="/manifest.webmanifest" />
 <link rel="apple-touch-icon" href="/public/icons/apple-touch-icon.png" />
 <link rel="icon" type="image/png" sizes="32x32" href="/public/icons/icon-32.png" />
 <link rel="icon" type="image/png" sizes="192x192" href="/public/icons/icon-192.png" />
 <title>背诵清单 · Folio</title>
+<link rel="stylesheet" href="/public/folio-design.css" />
 <link rel="stylesheet" href="/public/sheet.css" />
 <link rel="stylesheet" href="/public/account.css" />
 <link rel="stylesheet" href="/public/history.css" />
 <link rel="stylesheet" href="/public/flow.css" />
 <link rel="stylesheet" href="/public/pagenav.css" />
 <link rel="stylesheet" href="/public/action-dock.css" />
+<link rel="stylesheet" href="/public/toolbar.css">
   <style>@view-transition { navigation: auto; }</style>
 </head>
-<body>
+<body class="flow-sheet">
+<div class="workspace-start" role="status">Folio<span>正在载入… <a href="">重新加载</a></span></div>
 
-<div class="warn" id="warn" hidden></div>
 
+
+<dialog id="size-warning" class="cost-log">
+  <form method="dialog"><h2>清单字号较小</h2><p>小于默认的 12 pt 可能影响阅读和书写。可以继续使用当前字号，打印前请确认效果。</p><button>知道了</button></form>
+</dialog>
+<div class="preview-surface">
 <div class="stage">
+  <div class="preview-size">
   <div class="pages" id="pages">
   <section class="page" id="page">
     <header class="head">
-      <h1 id="title">词汇与句型背诵清单</h1>
-      <div class="sub" id="subhead"></div>
+      <h1 id="title" title="点击修改清单标题"></h1><div class="sheet-note" id="note-display"></div>
     </header>
     <div class="cols" id="cols">
       <div class="col" id="colL"></div>
@@ -41,31 +50,68 @@
     <footer class="foot" id="foot"></footer>
   </section>
   </div>
+  </div>
 </div>
 
+</div>
 <div class="act-dock" id="sheet-dock" aria-label="工具">
-  <div class="act-note" data-account><span class="ai-status" id="ai-status"></span></div>
-  <a class="act-pill act-quiet" href="/public/ai.html" title="选择云端 API 或添加自己的 Key">AI 服务</a>
   <div class="act-slot">
-    <button class="act-pill act-primary act-icon" id="paper-btn" type="button" data-pop="paper-pop" title="统计、背诵/默写、打印与导出" aria-label="清单设置">
-      <svg class="act-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h4"/></svg>
+    <button class="act-pill act-primary" id="paper-btn" type="button" data-pop="paper-pop" title="统计、背诵/默写、打印与导出" aria-label="清单设置" aria-controls="paper-pop">
+      <svg class="act-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h5m4 0h9M3 17h10m4 0h4"/><circle cx="10" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></svg>
     </button>
     <div class="act-pop act-pop-wide" id="paper-pop" hidden>
       <div class="act-pop-head"><b>清单</b><span id="count"></span></div>
-      <p class="act-fit" id="fit"></p>
+      <p class="act-fit" id="fit"></p><details><summary>筛选与管理词义</summary><div id="sheet-filter"></div><div id="sheet-words"></div></details>
+      <div class="paper-fields">
+        <label>清单标题<input id="sheet-name" maxlength="120" autocomplete="off"></label>
+        <label>备注<input id="sheet-note" maxlength="180" placeholder="时间、要求或学习范围"></label>
+        <label>打印色彩<select id="print-color"><option value="color">彩色</option><option value="mono">黑白打印</option></select></label><label>字号 <output id="fs-label"></output><input type="range" id="print-size" min="10" max="15" step=".5"></label>
+        <label>行距 <output id="lh-label"></output><input type="range" id="print-leading" min="1.45" max="2.1" step=".05"></label>
+        <label>页脚签名<input id="sign-text" maxlength="24" placeholder="文字签名"></label>
+        <div><label class="act-mini">上传图片<input type="file" id="sign-file" accept="image/png,image/webp"></label>
+        <button class="act-mini" type="button" id="clear-sign">清除签名</button></div>
+        <small>PNG / WebP</small>
+      </div>
+      <section id="watermark-settings" aria-label="水印">
+        <div class="wm-heading"><b>打印与 PDF 水印</b><output id="wm-level" for="wm-opacity"></output></div>
+        <div class="act-seg" role="group" aria-label="水印类型">
+          <button type="button" data-watermark="off">关闭</button>
+          <button type="button" data-watermark="folio">Folio</button>
+          <button type="button" data-watermark="text">文字</button>
+          <button type="button" data-watermark="image">图片</button>
+        </div>
+        <input type="text" id="wm-text" aria-label="水印文字" placeholder="输入水印文字" maxlength="36" autocomplete="off" hidden>
+        <div id="wm-upload" hidden>
+          <label class="act-mini"><span id="wm-file-label">选择图片</span><input type="file" id="wm-file" accept="image/png,image/webp,image/jpeg"></label>
+          <button class="act-mini" id="wm-clear" type="button">移除图片</button>
+        </div>
+        <label id="wm-slider" hidden>不透明度<input type="range" id="wm-opacity" min="5" max="35" step="1" value="13"></label>
+        <small id="wm-info" aria-live="polite"></small>
+      </section>
       <div class="act-seg" id="seg" role="tablist">
         <button class="on" data-mode="recite" role="tab">背诵</button>
         <button data-mode="dict" role="tab">默写</button>
+      </div>
+      <div class="print-option" id="recite-option" hidden>
+        <label><input type="checkbox" id="underline-targets"> 考查内容划线</label>
+      </div>
+      <div class="print-option" id="dict-option" hidden>
+        <label title="在单词、短语和句子各自的分区内打乱题序"><input type="checkbox" id="shuffle-items"> 乱序默写</label>
+        <button class="act-mini" type="button" id="reshuffle" hidden>重新打乱</button>
       </div>
       <label class="act-opt" title="默写时把句子里的介词、代词、关系词也挖空，练语法">
         <input type="checkbox" id="blank-func" checked /> 介词代词留空
       </label>
       <button class="act-wide-primary" id="btn-print" type="button">打印 / 导出 PDF</button>
+      <div class="act-services">
+        <a href="/public/ai.html">AI 服务</a>
+        <div class="act-note" data-account></div>
+      </div>
     </div>
   </div>
 </div>
 
-<script type="module" src="/public/sheet.js"></script>
+<script type="module" src="/public/workspace.js"></script>
 <script type="module" src="/public/account.js"></script>
 <script type="module" src="/public/pwa.js"></script>
 </body>

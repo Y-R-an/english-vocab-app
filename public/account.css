@@ -9,9 +9,3 @@
 .acct .dot { width: 6px; height: 6px; border-radius: 50%; background: #b06534; }
 .acct.guest { color: #6f675c; }
 .acct:hover { border-color: rgba(43, 38, 33, .4); }
-.acct-toast {
-  position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%);
-  background: #2b2621; color: #fbf8f3; border-radius: 999px; padding: 8px 16px;
-  font: 13px/1.4 "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
-  z-index: 999; box-shadow: 0 10px 26px rgba(0, 0, 0, .22);
-}

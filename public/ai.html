@@ -14,6 +14,7 @@
 <link rel="icon" type="image/png" sizes="32x32" href="/public/icons/icon-32.png" />
 <link rel="icon" type="image/png" sizes="192x192" href="/public/icons/icon-192.png" />
 <title>AI 服务 · Folio</title>
+<link rel="stylesheet" href="/public/folio-design.css" />
 <link rel="stylesheet" href="/public/ai.css" />
 <link rel="stylesheet" href="/public/plain.css" />
 </head>
@@ -25,21 +26,21 @@
 <main class="plain-page">
   <section class="plain-card">
     <section class="intro">
-      <h1>用云端，还是用自己的 Key</h1>
-      <p>云端走本应用的账号与积分；自带 Key 直接连你选的服务商，不扣积分，只显示这次用了多少 tokens（填了单价才估算金额）。</p>
+      <h1>AI 服务</h1>
+      <p>云端按积分计费。自带 Key 由服务商计费，填写单价后可估算费用。</p>
     </section>
 
     <section class="modes" id="modes">
       <button class="mode" data-id="cloud">
         <span class="mode-top"><b>云端 API</b><i class="pill">默认</i></span>
-        <span class="mode-note">用应用内置的 DeepSeek；登录后按积分扣费，余额显示在选词台右下。</span>
+        <span class="mode-note">DeepSeek · 需登录</span>
       </button>
     </section>
 
     <section class="saved">
       <div class="saved-head"><h2>我的服务商</h2><button class="ghost" id="add">+ 添加</button></div>
       <div id="list" class="list"></div>
-      <p class="empty" id="empty">还没有添加。可以先用云端，或者加一个自己的 Key。</p>
+      <p class="empty" id="empty">暂无服务商</p>
     </section>
 
     <form class="form" id="form" hidden>
@@ -53,8 +54,7 @@
         <label>输入单价（¥/百万 token）<input id="priceIn" type="number" min="0" step="0.01" placeholder="可留空" /></label>
         <label>输出单价（¥/百万 token）<input id="priceOut" type="number" min="0" step="0.01" placeholder="可留空" /></label>
       </div>
-      <p class="hint" id="preset-note"></p>
-      <p class="warn">Key 只存在这个浏览器的 localStorage 里，不会写进清单、不会上传到服务器日志；公共电脑上不要保存。桌面版和手机版之后会换成本机安全存储。</p>
+      <p class="warn">Key 保存在当前浏览器中。请勿在公共设备上保存。</p>
       <div class="actions"><button type="button" class="ghost" id="cancel">取消</button><button type="submit" class="primary">保存并使用</button></div>
     </form>
   </section>

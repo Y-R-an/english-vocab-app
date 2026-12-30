@@ -3,50 +3,89 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<meta name="theme-color" content="#fbf8f3" />
+<meta name="theme-color" content="#ffffff" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="default" />
 <meta name="apple-mobile-web-app-title" content="Folio" />
 <meta name="format-detection" content="telephone=no" />
+<link rel="modulepreload" href="/public/workspace.js">
+<link rel="modulepreload" href="/public/select.js">
 <link rel="manifest" href="/manifest.webmanifest" />
 <link rel="apple-touch-icon" href="/public/icons/apple-touch-icon.png" />
 <link rel="icon" type="image/png" sizes="32x32" href="/public/icons/icon-32.png" />
 <link rel="icon" type="image/png" sizes="192x192" href="/public/icons/icon-192.png" />
+<link rel="preload" href="/src/data/lemma.json" as="fetch" crossorigin>
+<link rel="preload" href="/src/data/words.json" as="fetch" crossorigin>
+<link rel="preload" href="/src/data/gk.json" as="fetch" crossorigin>
+<link rel="preload" href="/src/data/rel.json" as="fetch" crossorigin>
+<link rel="preload" href="/src/data/zipf.json" as="fetch" crossorigin>
+<link rel="preload" href="/src/data/exam-freq.json" as="fetch" crossorigin>
 <title>选词 · Folio</title>
+<link rel="stylesheet" href="/public/folio-design.css" />
 <link rel="stylesheet" href="/public/select.css" />
 <link rel="stylesheet" href="/public/account.css" />
 <link rel="stylesheet" href="/public/history.css" />
 <link rel="stylesheet" href="/public/flow.css" />
 <link rel="stylesheet" href="/public/dock.css" />
 <link rel="stylesheet" href="/public/pagenav.css" />
+<link rel="stylesheet" href="/public/toolbar.css">
   <style>@view-transition { navigation: auto; }</style>
 </head>
-<body>
+<body class="flow-select">
+<div class="workspace-start" role="status">Folio<span>正在载入… <a href="">重新加载</a></span></div>
 <div class="stage" id="stage">
   <section class="paper" id="paper">
+    <section id="source-editor" hidden aria-label="编辑原文">
+      <div class="edit-bar" id="edit-bar" role="group" aria-label="文稿工具">
+        <button type="button" data-level="1">标题</button>
+        <button type="button" data-level="2">小标题</button>
+        <button type="button" data-level="0">正文</button>
+        <i></i>
+        <button type="button" id="fix">AI 纠错</button>
+        <button type="button" id="fix-undo" hidden>撤销</button>
+        <button type="button" id="text-help" aria-label="使用引导" title="使用引导">?</button>
+        <i></i>
+        <button type="button" id="edit-cancel">取消</button>
+        <button type="button" id="ok">分析</button>
+      </div>
+      <div id="src" contenteditable="true" role="textbox" aria-multiline="true" aria-label="英文原文" spellcheck="false"></div>
+    </section>
     <div class="paper-inner" id="scroll">
+      <header id="welcome" lang="en" hidden><h1 id="greeting"></h1></header>
       <div class="doc-wrap">
           <div class="hl-layer" id="sent" aria-hidden="true"></div>
           <div class="band-layer" id="bands" aria-hidden="true"></div>
           <div class="hl-layer" id="hl" aria-hidden="true"></div>
           <article id="doc" class="doc"></article>
         </div>
-      <div class="fade" aria-hidden="true"></div>
+      <p id="preview-link" lang="en" hidden>Of course, you can also <button type="button" id="read-preview">click here</button> to try Folio with a longer story.</p>
+      <p id="return-link" lang="en" hidden>You can <button type="button" id="back-welcome">click here</button> to return to the welcome page.</p>
     </div>
-    <div class="turn-veil" aria-hidden="true"></div>
   </section>
 
+  <div id="reading-divider" role="separator" tabindex="0" aria-orientation="vertical" aria-controls="paper rail" aria-label="调整原文宽度" title="拖动调整宽度，双击恢复默认"></div>
   <aside class="rail" id="rail">
-    <button class="rail-mini-toggle" id="rail-mini" type="button" aria-pressed="false" title="缩略显示" aria-label="缩略显示">
-      <svg class="mini-ico mini-ico-grid" viewBox="0 0 24 24" aria-hidden="true">
-        <path d="M4 5.5h6v5H4zM14 5.5h6v5h-6zM4 13.5h6v5H4zM14 13.5h6v5h-6z" />
-      </svg>
-      <svg class="mini-ico mini-ico-list" viewBox="0 0 24 24" aria-hidden="true">
-        <path d="M4 7h16M4 12h16M4 17h11" />
-      </svg>
-    </button>
-    <div class="rail-scroll" id="rail-scroll">
+    <div class="rail-glass" aria-hidden="true"></div>
+    <div class="rail-bar">
+      <button id="rail-follow" type="button" aria-label="阅读跟随" title="开启阅读跟随" aria-pressed="false">
+        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M9 5h11M9 12h11M9 19h11M3 9l3 3-3 3"/>
+        </svg>
+      </button>
+      <div id="scale-host"></div>
+      <button class="rail-mini-toggle" id="rail-mini" type="button" aria-pressed="false" title="缩略显示" aria-label="缩略显示">
+        <svg class="mini-ico mini-ico-grid" viewBox="0 0 24 24" aria-hidden="true">
+          <rect x="4" y="4" width="6" height="6" rx="1.5" />
+          <rect x="14" y="4" width="6" height="6" rx="1.5" />
+          <rect x="4" y="14" width="6" height="6" rx="1.5" />
+          <rect x="14" y="14" width="6" height="6" rx="1.5" />
+        </svg>
+        <svg class="mini-ico mini-ico-list" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M4 7h16M4 12h16M4 17h11" />
+        </svg>
+      </button>
+    </div><div class="rail-scroll" id="rail-scroll">
       <section class="rail-sec" id="sec-w">
         <h2 class="rail-title">Words</h2>
         <ul class="list" id="words"></ul>
@@ -65,37 +104,14 @@
 </div>
 
 <div class="dock" id="dock" aria-label="工具">
-  <div class="dock-item" data-dock="level" data-w="316" data-h="56">
+  <div class="dock-item" id="freq-button" data-w="316" data-h="56">
     <div class="dock-shell">
       <svg class="dock-rail" id="level-rail" aria-hidden="true"></svg>
-      <button class="dock-cap cap-clear" id="level-clear" type="button" title="清空默认标注" aria-label="清空默认标注">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
-          <circle cx="12" cy="12" r="7.5" /><path d="M6.7 17.3 17.3 6.7" />
-        </svg>
-      </button>
-      <button class="dock-cap cap-src" id="level-src" type="button" title="换词频来源" aria-label="换词频来源">
-        <span><b id="level-src-name">高考</b><svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 9h13l-3-3M20 15H7l3 3" /></svg></span>
-      </button>
-      <div class="dock-body level-hit" id="level-hit" role="slider" aria-label="默认标注档位区间" aria-valuemin="0" aria-valuemax="4"></div>
       <button class="dock-face dock-face--pass" id="level-face" type="button" aria-expanded="false" aria-label="默认标注档位"></button>
     </div>
   </div>
 
-  <div class="dock-item" data-dock="ai" data-w="300" data-h="56">
-    <div class="dock-shell">
-      <svg class="dock-rail" id="ai-rail" aria-hidden="true"></svg>
-      <div class="dock-body ai-body">
-        <b id="ai-tok">未配置 AI</b>
-        <span id="ai-cost"></span>
-        <a class="ai-set" href="/public/ai.html" title="选云端服务或填自己的 Key">设置</a>
-      </div>
-      <button class="dock-face" id="ai-face" type="button" aria-expanded="false" aria-label="AI 状态">
-        <i class="dock-dot" id="ai-dot"></i>
-      </button>
-    </div>
-  </div>
-
-  <div class="dock-item" data-dock="basket" data-w="320" data-h="300">
+  <div class="dock-item" data-dock="basket">
     <div class="dock-shell">
       <div class="dock-body basket-body">
         <div class="bk-head"><b>已选 <span id="bk-total">0</span></b></div>
@@ -121,39 +137,59 @@
     </button>
   </div>
 
-  <div class="dock-item">
-    <button class="dock-shell dock-btn dock-cta" id="cta" type="button" title="生成清单" style="--w: 168px">
-      <span class="dock-label">生成清单</span>
-      <svg class="dock-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <path d="M6 3.5h8L19 8.5v12H6z" /><path d="M14 3.5V8.5h5" /><path d="M9 13h7M9 16.5h4.5" />
-      </svg>
-    </button>
-  </div>
+
 </div>
 
-<div class="tip" id="tip">单击选词 · 拖选 2–4 词成短语 · 拖选整句成句型</div>
-
-<dialog id="dlg">
+<dialog id="edit-choice" aria-labelledby="edit-question">
   <form method="dialog" class="dlg-in">
-    <h3>粘贴英文文本</h3>
-    <div class="dlg-hint">
-      <span>请提供正确的文本。</span>
-      <button type="button" class="help" id="text-help" aria-expanded="false" aria-controls="ocr-tip">?</button>
-    </div>
-    <p class="ocr-tip" id="ocr-tip" hidden>对于现实中的文档，推荐拍摄后用设备自带的 OCR 识别文字。输入或者识别文字存在错误时，请先用 AI 纠错。</p>
-    <textarea id="src" spellcheck="false" placeholder="Paste the English text here."></textarea>
-    <div class="fix-row">
-      <button type="button" class="ghost" id="fix">AI 纠错</button>
-      <span class="fix-state" id="fix-state"></span>
-      <button type="button" class="link-btn" id="fix-undo" hidden>撤销</button>
-    </div>
+    <h3 id="edit-question">保留修改前的文稿吗？</h3>
+    <p class="dlg-note">保留后，原文、选词和考查设置会存入历史。新文本将单独保存。直接修改会在分析新文本时重置原有选词。</p>
     <div class="dlg-row">
       <button value="cancel" class="ghost">取消</button>
-      <button type="submit" class="primary" id="ok">分析</button>
+      <button value="replace" class="ghost">修改当前稿</button>
+      <button value="keep" class="primary" autofocus>保留原稿并新建</button>
     </div>
   </form>
 </dialog>
 
+<dialog id="phrase-picker" aria-labelledby="picker-title">
+  <div class="dlg-in">
+    <div class="picker-head">
+      <h3 id="picker-title">选择短语</h3>
+      <span id="picker-count"></span>
+    </div>
+    <div id="picker-words" role="group" aria-label="选择保留的单词"></div>
+    <div class="picker-tools">
+      <span id="picker-status" role="status"></span>
+      <button type="button" id="picker-all">全选</button>
+      <button type="button" id="picker-reset">恢复推荐</button>
+    </div>
+    <div class="picker-result">
+      <span>收录预览</span>
+      <output id="picker-preview"></output>
+    </div>
+    <div class="dlg-row">
+      <button type="button" class="ghost" id="picker-sentence">选择全句</button>
+      <button type="button" class="ghost" id="picker-remove" hidden>移除</button>
+      <button type="button" class="ghost" id="picker-cancel">取消</button>
+      <button type="button" class="primary" id="picker-save" autofocus>收录短语</button>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="selection-warning" aria-labelledby="selection-warning-title" aria-describedby="selection-warning-note">
+  <form method="dialog" class="dlg-in">
+    <h3 id="selection-warning-title">选区跨越了句子边界</h3>
+    <p id="selection-warning-note">请在同一句内重新选择。</p>
+    <div class="dlg-row"><button class="primary" autofocus>重新选择</button></div>
+  </form>
+</dialog>
+
+<dialog id="frequency" class="tool-pop" data-menu-size="medium">
+ <div class="freq-top"><strong>词频筛选</strong><output id="level-label"></output><button id="freq-close" aria-label="完成">×</button></div>
+ <div class="freq-track"><svg id="freq-svg" aria-hidden="true"></svg><div id="level-hit" class="level-hit" tabindex="0" role="slider" aria-label="词频范围" aria-valuemin="0" aria-valuemax="4"></div></div>
+ <div class="freq-actions"><button id="level-src"><span id="level-src-name"></span> · 切换筛选器</button><button id="level-clear">清空</button></div>
+</dialog>
 <dialog id="src-dlg">
   <form method="dialog" class="dlg-in dlg-src">
     <h3>换成「<span id="src-dlg-name">通用</span>」词频？</h3>
@@ -165,7 +201,7 @@
   </form>
 </dialog>
 
-<script type="module" src="/public/select.js"></script>
+<script type="module" src="/public/workspace.js"></script>
 <script type="module" src="/public/account.js"></script>
 <script type="module" src="/public/pwa.js"></script>
 </body>

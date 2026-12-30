@@ -1,0 +1,43 @@
+import assert from 'node:assert/strict';
+import {writeFileSync} from 'node:fs';
+export async function verify({run,send,sleep,wait}){
+  const click=selector=>run(`document.querySelector('${selector}').click()`);
+  const size=async(width,height)=>{await send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false});await sleep(230)};
+  await size(1220,780);
+  await click('#level-face');
+  const width=await run("document.querySelector('#frequency').offsetWidth");
+  assert.ok(width<=390);
+  await size(360,720);
+  assert.ok(await run("document.querySelector('#frequency').getBoundingClientRect().bottom<document.querySelector('#pagenav').getBoundingClientRect().top"));
+  await click('#level-face');
+  await size(1220,780);
+  await run("for(let i=0;i<40;i++)document.querySelector('#words .x')?.click()");
+  await sleep(730);
+  const get=()=>run("[document.querySelectorAll('#words li.word').length, (()=>{const ctx=document.createElement('canvas').getContext('2d');ctx.fillStyle=getComputedStyle(document.body).backgroundColor;ctx.fillRect(0,0,1,1);return [...ctx.getImageData(0,0,1,1).data]})(),getComputedStyle(document.querySelector('.edge-light')).opacity]");
+  console.log('zero',await get());
+  assert.deepEqual(await get(),[0,[250,244,230,255],'0']);
+  writeFileSync('output/ui-v70/paper.png',Buffer.from((await send('Page.captureScreenshot',{format:'png'})).data,'base64'));
+  await click('#doc [data-base=apple]');
+  await sleep(660);
+  const one=await get();
+  assert.equal(one[0],1);
+  assert.ok(+one[2]>0);
+  await click('#doc [data-base=apple]');
+  await sleep(690);
+  assert.deepEqual(await get(),[0,[250,244,230,255],'0']);
+  console.log('PASS reversible paper and anchored resize');
+  const url=await run(`(()=>{
+    const s=JSON.parse(sessionStorage['sheet-v1']);
+    s.words=Array.from({length:160},(_,i)=>({...s.words[0],uid:'w'+i,base:'term'+i}));
+    s.marks=[];sessionStorage['sheet-v1']=JSON.stringify(s);
+    return location.origin+'/public/sheet.html';
+  })()`);
+  await send('Page.navigate',{url});
+  await wait(()=>run("document.querySelectorAll('.cols .ent').length===160"));
+  const n=await run("document.querySelectorAll('#pages .page').length");
+  assert.ok(n>1);
+  assert.ok(await run("Array.from(document.querySelectorAll('.cols .col')).every(c=>c.offsetHeight<=c.parentElement.clientHeight+1)"));
+  const pdf=await send('Page.printToPDF',{preferCSSPageSize:true,printBackground:true});
+  writeFileSync('tmp/pdfs/multi.pdf',Buffer.from(pdf.data,'base64'));
+  console.log('PASS multipage',n);
+}

@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="theme-color" content="#fbf8f3" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-title" content="Folio" />
+<link rel="manifest" href="/manifest.webmanifest" />
+<link rel="apple-touch-icon" href="/public/icons/apple-touch-icon.png" />
+<link rel="icon" type="image/png" sizes="32x32" href="/public/icons/icon-32.png" />
+<title>日语精读台 · Folio</title>
+<link rel="stylesheet" href="/public/folio-design.css" />
+<link rel="stylesheet" href="/public/subjects.css" />
+<link rel="stylesheet" href="/public/japanese.css" />
+</head>
+<body class="jp-page">
+<a class="skip-link" href="#jp-doc">跳到原文</a>
+
+<header class="jp-head">
+  <a class="jp-back" href="/subject/h_japanese/">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H6M11 6.5 5.5 12 11 17.5"/></svg>
+    <span>日语</span>
+  </a>
+  <a class="brand brand--small" href="/" aria-label="Folio 首页">
+    <img class="brand-mark" src="/public/icons/folio-mark.svg" width="28" height="28" alt="" />
+    <span class="brand-name">Folio</span>
+  </a>
+  <div class="jp-head-actions">
+    <span class="jp-ai" id="jp-ai">AI 未配置</span>
+    <a class="jp-link" href="/public/ai.html">AI 服务</a>
+    <span class="jp-local">本地词典</span>
+    <button class="jp-link" id="jp-lookup-open" type="button">查词</button>
+    <button class="jp-link" id="jp-cards-open" type="button">卡片 <span id="jp-card-count">0</span></button>
+  </div>
+</header>
+
+<main class="jp-main">
+  <section class="jp-sheet" aria-labelledby="jp-title">
+    <header class="jp-intro">
+      <p class="eyebrow">日语 · 精读</p>
+      <h1 id="jp-title">从一段日语开始。</h1>
+      <p class="lede" id="jp-lede">粘贴课文、例句或任意日语。点词加入右侧清单，拖几个词成短语，拖整句看逐词拆解。</p>
+      <div class="jp-toolbar">
+        <button class="jp-button" id="jp-open" type="button">粘贴文本</button>
+        <button class="jp-quiet" id="jp-sample" type="button">看示例</button>
+        <div class="jp-anno" role="group" aria-label="注音显示">
+          <button class="jp-toggle is-on" id="jp-anno-kana" type="button" aria-pressed="true">假名</button>
+          <button class="jp-toggle is-on" id="jp-anno-romaji" type="button" aria-pressed="true">罗马音</button>
+        </div>
+        <span class="jp-stats" id="jp-stats"></span>
+      </div>
+    </header>
+
+    <div class="jp-doc-wrap" id="jp-wrap">
+      <div class="jp-doc" id="jp-doc" tabindex="0" aria-label="待精读日语原文" lang="ja"></div>
+      <div class="jp-sel-layer" id="jp-sel-layer" aria-hidden="true"></div>
+      <div class="jp-empty" id="jp-empty">
+        <p class="jp-empty-title">还没有材料</p>
+        <p class="jp-empty-text">贴一段日语进来。分词和释义在这台设备上完成，不联网。</p>
+        <button class="jp-button" id="jp-empty-open" type="button">粘贴一段</button>
+      </div>
+    </div>
+
+    <footer class="jp-foot">
+      <span>点词加入清单，拖选成短语或句子</span>
+      <span id="jp-sel-status">分词器准备中…</span>
+    </footer>
+  </section>
+
+  <aside class="jp-rail" id="jp-rail" aria-label="选词清单">
+    <header class="jp-rail-head">
+      <div>
+        <p class="eyebrow">选词</p>
+        <h2>单词 · 短语 · 句子</h2>
+      </div>
+      <button class="jp-mini" id="jp-rail-mini" type="button" aria-pressed="false" aria-label="缩略显示" title="缩略显示">
+        <svg class="jp-mini-grid" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 4h4v4H4zM12 4h4v4h-4zM4 12h4v4H4zM12 12h4v4h-4z"/></svg>
+        <svg class="jp-mini-list" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 5h12M4 10h12M4 15h12"/></svg>
+      </button>
+    </header>
+
+    <div class="jp-picks" id="jp-picks">
+      <section class="jp-pick-sec" data-kind="w">
+        <h3>Words <span id="jp-count-w">0</span></h3>
+        <div class="jp-pick-list" id="jp-words"></div>
+      </section>
+      <section class="jp-pick-sec" data-kind="p">
+        <h3>Phrases <span id="jp-count-p">0</span></h3>
+        <div class="jp-pick-list" id="jp-phrases"></div>
+      </section>
+      <section class="jp-pick-sec" data-kind="s">
+        <h3>Sentences <span id="jp-count-s">0</span></h3>
+        <div class="jp-pick-list" id="jp-sentences"></div>
+      </section>
+      <p class="jp-picks-empty" id="jp-picks-empty">点正文里的词，词会进这里。拖选 2–4 个词成短语，拖选整句成句子。</p>
+    </div>
+
+    <footer class="jp-rail-foot">
+      <span class="jp-pick-count" id="jp-pick-count">已选 0 · 勾选 0</span>
+      <button class="jp-button" id="jp-exam-open" type="button" disabled>编辑考查</button>
+    </footer>
+  </aside>
+</main>
+
+<dialog class="jp-dlg jp-dlg--detail" id="jp-detail" aria-labelledby="jp-detail-title">
+  <div class="jp-dlg-body">
+    <header class="jp-dlg-head">
+      <div>
+        <p class="eyebrow">详情</p>
+        <h2 id="jp-detail-title">选中一处</h2>
+      </div>
+      <button class="jp-icon-btn" id="jp-close-sel" type="button" aria-label="关闭">×</button>
+    </header>
+
+    <blockquote class="jp-quote" id="jp-quote" hidden>
+      <p id="jp-quote-text"></p>
+      <cite id="jp-quote-meta"></cite>
+    </blockquote>
+
+    <div class="jp-result" id="jp-result" aria-live="polite">
+      <p class="jp-hint" id="jp-hint">在左边点一个词，或拖选一句话。释义来自本机词库；未收录的词会明确标出。</p>
+      <div class="jp-progress" id="jp-progress" hidden>
+        <span class="jp-spinner" aria-hidden="true"></span>
+        <span id="jp-progress-text">正在准备分词器…</span>
+      </div>
+    </div>
+
+    <div class="jp-rail-actions">
+      <button class="jp-button" id="jp-analyze" type="button" disabled>AI 讲解</button>
+      <button class="jp-quiet" id="jp-clear" type="button" hidden>移出清单</button>
+      <button class="jp-quiet" id="jp-save" type="button" hidden>存为卡片</button>
+    </div>
+  </div>
+</dialog>
+
+<dialog class="jp-dlg jp-dlg--exam" id="jp-exam" aria-labelledby="jp-exam-title">
+  <div class="jp-dlg-body">
+    <header class="jp-dlg-head">
+      <div>
+        <h2 id="jp-exam-title">日语考查</h2>
+      </div>
+      <button class="jp-icon-btn" id="jp-exam-close" type="button" aria-label="关闭">×</button>
+    </header>
+    <div class="jp-exam-modes" role="group" aria-label="考查视图">
+      <button class="jp-toggle is-on" type="button" data-exam-view="edit" aria-pressed="true">编辑考查</button>
+      <button class="jp-toggle" type="button" data-exam-view="study" aria-pressed="false" disabled>背诵清单</button>
+      <button class="jp-toggle" type="button" data-exam-view="dictation" aria-pressed="false" disabled>默写清单</button>
+    </div>
+    <div class="jp-exam-tools" id="jp-exam-tools">
+      <button class="jp-quiet" id="jp-exam-all" type="button">全选</button>
+      <button class="jp-quiet" id="jp-exam-none" type="button">全不选</button>
+      <label class="jp-exam-field">批量设置题型
+        <select id="jp-exam-bulk" class="jp-exam-select">
+          <option value="">选择题型</option>
+          <option value="jp-zh">日译中</option>
+          <option value="zh-jp">中译日</option>
+        </select>
+      </label>
+    </div>
+    <p class="jp-dlg-note" id="jp-exam-summary" aria-live="polite"></p>
+    <div class="jp-exam-list" id="jp-exam-list" aria-label="考查条目" tabindex="0"></div>
+    <div class="jp-exam-list" id="jp-exam-preview" aria-label="清单预览" tabindex="0" hidden></div>
+    <div class="jp-dlg-actions">
+      <span class="jp-spacer"></span>
+      <button class="jp-button" id="jp-exam-print" type="button" hidden>打印清单</button>
+    </div>
+  </div>
+</dialog>
+
+<dialog class="jp-dlg" id="jp-dlg" aria-labelledby="jp-dlg-title">
+  <div class="jp-dlg-body">
+    <header class="jp-dlg-head">
+      <div>
+        <p class="eyebrow">新材料</p>
+        <h2 id="jp-dlg-title">粘贴日语文本</h2>
+      </div>
+      <button class="jp-icon-btn" id="jp-dlg-close" type="button" aria-label="关闭">×</button>
+    </header>
+    <label class="jp-label" for="jp-input">原文</label>
+    <textarea id="jp-input" class="jp-input" rows="12" spellcheck="false" placeholder="把课文、例句或题目贴在这里……"></textarea>
+    <p class="jp-dlg-note" id="jp-dlg-note">文本只留在本机；分词和词库释义离线可用。AI 纠错会把这段文本发给你选的 AI 服务商。</p>
+    <div class="jp-dlg-actions">
+      <button class="jp-quiet" id="jp-dlg-sample" type="button">填入示例</button>
+      <button class="jp-quiet" id="jp-dlg-correct" type="button">AI 纠错</button>
+      <span class="jp-spacer"></span>
+      <button class="jp-quiet" id="jp-dlg-cancel" type="button">取消</button>
+      <button class="jp-button" id="jp-dlg-start" type="button">打开</button>
+    </div>
+  </div>
+</dialog>
+
+<dialog class="jp-dlg jp-dlg--lookup" id="jp-lookup" aria-labelledby="jp-lookup-title">
+  <div class="jp-dlg-body">
+    <header class="jp-dlg-head">
+      <div>
+        <p class="eyebrow">本地词库</p>
+        <h2 id="jp-lookup-title">查词</h2>
+      </div>
+      <button class="jp-icon-btn" id="jp-lookup-close" type="button" aria-label="关闭">×</button>
+    </header>
+    <label class="jp-label" for="jp-lookup-input">日语、假名或中文</label>
+    <input id="jp-lookup-input" class="jp-input jp-input--single" type="search" autocomplete="off" spellcheck="false" placeholder="例如：食べる、たべる、吃" />
+    <div class="jp-lookup-results" id="jp-lookup-results"></div>
+    <div class="jp-dlg-actions">
+      <span class="jp-dlg-note" id="jp-lookup-note">词库共 26,253 条。</span>
+    </div>
+  </div>
+</dialog>
+
+<div class="jp-drawer-scrim" id="jp-scrim" hidden></div>
+<aside class="jp-drawer" id="jp-cards" aria-labelledby="jp-cards-title" hidden>
+  <header class="jp-drawer-head">
+    <div>
+      <p class="eyebrow">本机</p>
+      <h2 id="jp-cards-title">卡片</h2>
+    </div>
+    <button class="jp-icon-btn" id="jp-cards-close" type="button" aria-label="关闭">×</button>
+  </header>
+  <p class="jp-drawer-hint">只存在这台设备的浏览器里，不会上传。打印会生成一份带注音的清单。</p>
+  <div class="jp-drawer-tools">
+    <button class="jp-quiet" id="jp-cards-print" type="button">打印清单</button>
+  </div>
+  <div class="jp-card-list" id="jp-card-list"></div>
+</aside>
+
+<section class="jp-print" id="jp-print" hidden></section>
+
+<div class="jp-toast" id="jp-toast" role="status" aria-live="polite" hidden></div>
+
+<script src="/public/vendor/kuromoji/kuromoji.js"></script>
+<script type="module" src="/public/japanese.js"></script>
+<script src="/public/pwa.js" defer></script>
+</body>
+</html>

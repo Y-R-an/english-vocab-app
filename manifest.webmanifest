@@ -1,10 +1,10 @@
 {
   "id": "/",
-  "name": "Folio · 高中英语背诵与默写",
+  "name": "Folio · 英语研读",
   "short_name": "Folio",
-  "description": "把一段英文变成 A4 双栏的背诵清单与默写清单：选词、标语法、勾考查、自动排版。",
+  "description": "粘贴英文原文，选词、考查并打印清单。",
   "lang": "zh-CN",
-  "start_url": "/public/select.html?source=pwa",
+  "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "display_override": [
@@ -40,8 +40,13 @@
   ],
   "shortcuts": [
     {
-      "name": "新建一份清单",
-      "short_name": "新建",
+      "name": "粘贴英文文本",
+      "short_name": "粘贴",
+      "url": "/"
+    },
+    {
+      "name": "英语选词台",
+      "short_name": "英语",
       "url": "/public/select.html"
     },
     {

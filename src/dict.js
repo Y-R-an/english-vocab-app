@@ -46,10 +46,21 @@ export const examLabel = (code) => (examByCode(code) || {}).label || code;
 export function createDict({ gk = [], lemma = {}, words = {}, zipf = {} } = {}) {
   const byWord = new Map();
   for (const e of gk) byWord.set(String(e.w).toLowerCase(), e);
-  const lemmaMap = lemma instanceof Map ? lemma : new Map(Object.entries(lemma || {}));
-  const posMap = words instanceof Map ? words : new Map(Object.entries(words || {}));
+  // JSON 表已按词索引，避免每次切页复制几十万对键值。
+  function lookup(table) {
+    if(table instanceof Map)return table;
+    const data=table||{};
+    let size;
+    return {
+      has:key=>Object.hasOwn(data,key),
+      get:key=>Object.hasOwn(data,key)?data[key]:undefined,
+      get size(){return size??=Object.keys(data).length}
+    };
+  }
+  const lemmaMap=lookup(lemma);
+  const posMap=lookup(words);
   // wordfreq 的 zipf 分数（越大越常见，7 为 the，3 以下很生僻）。数据来自多语料融合，比 ECDICT 的单一排名更稳。
-  const zipfMap = zipf instanceof Map ? zipf : new Map(Object.entries(zipf || {}));
+  const zipfMap=lookup(zipf);
 
   const norm = (w) => String(w).toLowerCase();
   // 释义行开头的词性缩写 -> 词性，用于挑选与词性匹配的那一行释义
@@ -81,7 +92,7 @@ export function createDict({ gk = [], lemma = {}, words = {}, zipf = {} } = {}) 
   const abbrPos = (abbr) => {
     const a = String(abbr || '').toLowerCase();
     if (/^(?:vt|vi|v)$/.test(a)) return 'v';
-    if (a === 'n') return 'n';
+    if (/^(?:n|pl|npl|sing)$/.test(a)) return 'n';
     if (/^(?:a|adj)$/.test(a)) return 'adj';
     if (/^(?:ad|adv)$/.test(a)) return 'adv';
     if (a === 'prep') return 'prep';
@@ -115,8 +126,8 @@ export function createDict({ gk = [], lemma = {}, words = {}, zipf = {} } = {}) 
 
   return {
     wordCount: byWord.size,
-    lemmaCount: lemmaMap.size,
-    taggedCount: posMap.size,
+    get lemmaCount(){return lemmaMap.size},
+    get taggedCount(){return posMap.size},
     /** 查高考词条：{ w, ph, tr, tag, bnc, frq, ex } 或 null */
     lookup(word) {
       return byWord.get(norm(word)) || null;
@@ -221,6 +232,16 @@ export function createDict({ gk = [], lemma = {}, words = {}, zipf = {} } = {}) 
      * 义项：默认取与词性匹配的那一行，把逗号/分号隔开的义项拆成数组。
      * items 是这一行的全部义项（编辑器里可以选更多），shown 是默认展示的前 limit 个。
      */
+    // 消歧必须同时看到不同词性及同词性的多个释义行。
+    senseLines(word) {
+      const key = norm(word);
+      const lines = parseSenses(byWord.get(key)?.tr || posMap.get(key)?.g);
+      const tagged = lines.filter(line => line.pos);
+      if (tagged.length) return tagged;
+      // 简版词表有些释义没有行首词性，仍可用于选义。不要把专业附注并入普通义项。
+      const pos = this.posOf(key) || '';
+      return lines.slice(0, 1).map(line => ({ ...line, pos, abbr: line.abbr || posAbbr(pos) }));
+    },
     senses(word, { pos = null, limit = 2 } = {}) {
       const e = byWord.get(norm(word));
       const t = posMap.get(norm(word));

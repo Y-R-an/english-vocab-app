@@ -19,7 +19,7 @@ const isDigit = (c) => c !== undefined && c >= '0' && c <= '9';
 const isSpace = (c) => c === ' ' || c === '\t' || c === '\n' || c === '\r' || c === '\f'
   || c === '\v' || c === '\u00A0' || c === '\u3000';
 
-const TERMINAL = '.!?\u2026';
+const TERMINAL = '.。!?\u2026';
 const CLOSERS = '"\'”’)]}»';
 const OPENERS = '"\'“‘([{«';
 
@@ -68,7 +68,10 @@ function shouldBreak(text, i, j, n, pEnd) {
     || OPENERS.includes(nextChar)
     || isDigit(nextChar);
 
-  if (!startsNew) {
+  // 英文原文有时漏写句首大写。单独的句点仍分句，缩写、小数、引语和省略号例外。
+  if (terminal === '。') return true;
+  const lowercaseStart = terminal === '.' && isSpace(text[j]) && isLetter(nextChar);
+  if (!startsNew && !lowercaseStart) {
     // 省略号后面接小写 -> 同一句（"He paused… and left"）
     return false;
   }

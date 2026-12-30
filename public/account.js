@@ -1,3 +1,4 @@
+import { notify as toast } from './notice.js';
 // 顶栏积分挂件 + AI 调用的统一兜底（未登录 / 积分不足 / 实时扣分）
 import { activeProvider } from './ai-config.js';
 import { backendAvailable } from './runtime.js';
@@ -45,19 +46,6 @@ function render() {
   }
 }
 
-function toast(text, ms = 2400) {
-  let el = document.getElementById('acct-toast');
-  if (!el) {
-    el = document.createElement('div');
-    el.id = 'acct-toast';
-    el.className = 'acct-toast';
-    document.body.appendChild(el);
-  }
-  el.textContent = text;
-  el.hidden = false;
-  clearTimeout(toast._t);
-  toast._t = setTimeout(() => { el.hidden = true; }, ms);
-}
 
 export function refreshAccount() {
   if (state.local) return Promise.resolve();
@@ -103,6 +91,7 @@ window.fetch = async (input, init) => {
   return res;
 };
 
+window.addEventListener('folio-view',render);
 backendAvailable().then((ok) => {
   state.local = !ok;
   render();

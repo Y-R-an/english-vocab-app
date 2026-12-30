@@ -1,5 +1,6 @@
 import { cp, mkdir, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import { SUBJECTS, LEGACY_SUBJECT_IDS } from '../public/subjects.js';
 
 const root = resolve(import.meta.dirname, '..');
 const out = join(root, 'dist-static');
@@ -13,6 +14,17 @@ for (const f of ['index.html', 'manifest.webmanifest', 'sw.js']) {
 }
 await cp(join(root, 'public'), join(out, 'public'), { recursive: true });
 await cp(join(root, 'src'), join(out, 'src'), { recursive: true });
+
+// 每个学科一个真实目录，静态托管下直接访问 /subject/<id>/ 与刷新都能拿到壳。
+const subjectIds = new Set([
+  ...SUBJECTS.map((s) => s.subjectId),
+  ...Object.keys(LEGACY_SUBJECT_IDS),
+]);
+for (const id of subjectIds) {
+  const dir = join(out, 'subject', id);
+  await mkdir(dir, { recursive: true });
+  await cp(join(root, 'public', 'subject.html'), join(dir, 'index.html'));
+}
 
 // 旧的分词器 MVP 页面不属于 Folio，静态包里不带。
 await rm(join(out, 'public', 'index.html'), { force: true });

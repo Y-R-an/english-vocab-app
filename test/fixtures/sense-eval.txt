@@ -1,0 +1,275 @@
+# Contrast examples. Each line is sentence, marked target, accepted Chinese meanings.
+We will book two rooms for August.|book|预订
+I found a book under the bed.|book|书/书籍
+Who runs this little shop?|runs|经营/管理
+We run every morning before school.|run|跑/跑步/奔跑
+The engine runs smoothly now.|runs|运转/运行
+She sat on the river bank and smiled.|bank|岸/堤
+The bank approved our loan.|bank|银行
+Switch off the light before you go.|light|灯
+He packed a light bag.|light|轻的
+Can you light a candle?|light|点燃
+Light came through the curtains.|Light|光/光亮/日光
+They lost the match in overtime.|match|比赛
+She struck a match in the dark.|match|火柴
+Those shoes match her bag.|match|相配/使相配
+We play the violin together.|play|演奏
+Her new play opens tomorrow.|play|剧本/戏剧
+May I play with your dog?|play|玩
+He checked his watch twice.|watch|手表
+They watch television after dinner.|watch|看/观看
+Wash your face before breakfast.|face|脸/面容
+We face a difficult choice.|face|面对/面临
+Turn right after the bridge.|right|向右/右边
+You have the right to refuse.|right|权利
+Is this the right answer?|right|正确的/对的
+The snow melts in spring.|spring|春天
+The old mattress has a broken spring.|spring|弹簧
+Fresh water came from a spring.|spring|泉/源泉
+A bat flew into the cave.|bat|蝙蝠
+He picked up a baseball bat.|bat|球棒
+Please charge my phone.|charge|使充电/充电
+There is no extra charge for delivery.|charge|费用
+She is in charge of the lab.|charge|主管/负责
+What does this word mean?|mean|意谓/意思是
+Find the mean of these numbers.|mean|平均数
+He had to pay a fine.|fine|罚款/罚金
+We hope for fine weather.|fine|晴朗的
+What is the capital of Peru?|capital|首都
+Please begin with a capital letter.|capital|大写字母
+The founders need more capital.|capital|资本
+We caught the last train home.|train|火车/列车
+They train young athletes here.|train|训练/培养
+The key does not work.|work|起作用/运转
+I enjoyed her latest work.|work|作品
+These pipes contain lead.|lead|铅
+Lack of sleep can lead to mistakes.|lead|导致/致使
+We need a short break.|break|休息
+Do not break the law.|break|违反
+I miss my parents.|miss|思念/想念
+Hurry or we will miss the bus.|miss|错过
+It is wrong to tell a lie.|lie|谎言
+I want to lie down.|lie|躺着/躺
+A fly landed on the soup.|fly|苍蝇
+We fly to Rome on Friday.|fly|飞/飞行
+Please keep the change.|change|找回的零钱/找头/零钱
+You can change your password.|change|更换/改变
+Remember to save the file.|save|保存
+This shortcut will save time.|save|节省
+The doctors tried to save his life.|save|挽救/解救
+We must catch the bus.|catch|赶上
+You might catch a cold.|catch|感染
+She took great interest in history.|interest|兴趣
+The loan carries interest.|interest|利息
+The industrial plant closed last year.|plant|工厂
+Water this plant daily.|plant|植物/作物
+Farmers plant rice in May.|plant|种植/栽培/播种
+Please draw a circle.|draw|画
+Their costumes draw attention.|draw|吸引
+We hope to raise money for charity.|raise|筹集
+Please raise your hand.|raise|举起
+She is a bright student.|bright|聪明的
+We saw a bright light.|bright|明亮的
+He works hard every day.|hard|努力地/辛苦地
+The stone is hard.|hard|硬的/坚硬的
+He broke the world record.|record|最高纪录/纪录/记录
+She put a record on the turntable.|record|唱片
+The doctor examined the patient.|patient|病人
+Be patient with young children.|patient|有耐性的/忍耐的/容忍的
+We have enough room for two.|room|空位/空间
+He went into the room.|room|房间
+She wrote a paper on language.|paper|文章/论文
+A sheet of paper lay there.|paper|纸
+He was fired for lying.|fired|解雇
+The fire destroyed the building.|fire|火灾/火
+The sun will rise soon.|rise|升起
+Prices rise every summer.|rise|上涨/上升
+He made a rude sign.|sign|手势
+Please sign the contract.|sign|签名
+He has a bad cold.|cold|感冒
+They gave him a cold welcome.|cold|冷淡的
+He studies the field of robotics.|field|领域
+Cows grazed in the field.|field|田地/田野
+It was a heavy responsibility.|heavy|沉重的/重大的
+We heard the sound of footsteps.|sound|声音
+That seems like sound advice.|sound|合理的/可靠的
+She could not bear the pain.|bear|忍受
+The bear climbed a tree.|bear|熊
+I will spend the weekend here.|spend|度过
+We spend money on food.|spend|花费
+The rest of the class stayed.|rest|其余者/剩余部分
+We need a rest.|rest|休息
+# Natural text: test/fixtures/sample.txt
+@|change|变化/改变
+@|serious|严重的
+@|challenges|挑战
+@|facing|面对/面临
+@|achieved|取得/获得/达到/完成/实现
+@|remarkable|显著的/非凡的/卓越的/惊人的
+@|progress|进步/进展
+@|understanding|理解/了解
+@|works|运转/运行/起作用
+@|studying|研究
+@|currents|水流/洋流/流
+@|global|全球的/全世界的
+@|risen|上升/升高/上涨
+@|degrees|度
+@|professor|教授
+@|told|告诉
+@|wait|等候/等待
+@|act|行动/采取行动
+@|solutions|解决办法/解决方案/解答/解决
+@|exist|存在
+@|projects|项目/计划/课题
+@|included|包括/包含
+@|solar|太阳的/太阳能的
+@|panels|板/面板/电池板
+@|wind|风
+@|praised|称赞/赞扬/表扬
+@|judges|裁判/评委/评判员
+@|schools|学校
+@|part|参加/参与
+@|data|数据/资料
+@|reports|报告
+@|presented|提交/呈交/提出/展示
+@|findings|发现/调查结果/研究结果
+@|local|当地的/地方的/本地的
+@|council|议会/委员会
+@|time|时间
+@|charts|图表
+@|stop|停止
+@|burning|燃烧/烧
+@|energy|能源/能量
+@|argued|主张/认为
+@|communication|交流/沟通/通讯
+@|needed|需要
+@|numbers|数字/数
+@|stories|故事
+# Stress cases (distinct from the first 100)
+I read a book about hotel design.|book|书/书籍
+Put the book on the table.|book|书/书籍
+I run past the shop each morning.|run|跑/跑步/奔跑
+She worked at a blood bank.|bank|库/血库
+That narrow path will lead to a gate.|lead|通往/通向
+A bee flew past the bank of the river.|bank|岸/堤
+We should watch the children play.|watch|看/观看/注视
+I saw a watch on television.|watch|手表
+We found a spring in the forest.|spring|泉/弹簧
+I paid for a light lunch.|light|少量的/清淡的
+We saw a light in the fire station.|light|灯/光/光亮
+He paid a fine artist to paint it.|fine|优秀的/好的
+They will play a game of chess.|play|玩/比赛
+The train station was quiet.|train|火车/列车
+The teacher saw a bright student lamp.|bright|明亮的
+The actors face the audience.|face|朝/面对
+Do not break the law of the land.|break|违反
+My fingers were cold after the swim.|cold|寒冷的
+This is the right to vote.|right|权利
+He turned right at the school.|right|向右/右边
+I have to change trains at York.|change|更换/换
+The car needs a new battery to run.|run|运行/运转/行驶
+The interest in art grew slowly.|interest|兴趣
+The dancers will draw a large crowd.|draw|吸引
+The dog will catch the ball.|catch|抓住/接住/捕捉
+I like the sound of your voice.|sound|声音
+They will plant trees outside the factory.|plant|种植/栽培
+Light the lamp near the door.|Light|点燃
+We will raise a family here.|raise|抚养/养育
+It is difficult to save the old plant.|save|挽救/解救
+# Check after rules frozen: demonstration text
+%|Everyone|每人/所有人/人人/每个人
+%|knows|知道/了解
+%|makes|使成为/造就/构成/使
+%|story|故事
+%|hero|主角/主人公
+%|starts|开始
+%|journey|旅程/旅行/旅途
+%|flawed|有缺陷的/有瑕疵的
+%|relatable|有共鸣的/引起共鸣的/能产生共鸣的
+%|being|人/生物/存在物
+%|personal|个人的/私人的
+%|goal|目标/目的
+%|scene|场面/场景/一场
+%|face|面对/面临
+%|challenges|挑战
+%|setbacks|挫折/失败
+%|push|推动/推/促使
+%|paths|道路/路/小路
+%|end|结束/末尾/结局
+%|tale|故事
+%|prevailed|获胜/战胜/取胜/胜过
+%|become|成为/变成
+%|person|人
+%|process|过程
+%|think|想/想到/想起
+%|love|喜爱/喜欢/爱
+%|plots|情节/剧情
+%|novels|小说/长篇小说
+%|read|读/阅读
+%|films|电影/影片
+%|watch|观看/看
+%|games|游戏
+%|play|玩/游戏
+%|principles|原则/原理/法则
+%|offer|提供/给予
+%|entertainment|娱乐/消遣
+%|Recent|最近的/近来的/新近的
+%|research|研究/调查
+%|shows|表明/显示/说明
+%|narratives|叙述/故事/叙事
+%|tell|讲述/讲/告诉
+%|lives|生活/人生/生命
+%|powerfully|有力地/强有力地/强烈地
+%|shape|塑造/形成/使成形
+%|resilience|韧性/恢复力/复原力/弹性
+%|stress|压力
+%|People|人们/人
+%|generate|产生/生成/创作
+%|struggle|斗争/奋斗/挣扎
+%|redemption|救赎/赎罪
+%|appear|似乎/好像/看来
+%|mental|心理的/精神的
+%|health|健康/健康状况
+%|describe|描述/描写/形容
+%|effect|影响/效果/效应
+# New contexts after rule freeze
+I will book my return flight tonight.|book|预订
+The book club meeting starts at noon.|book|书/书籍
+The cousins run an online store together.|run|经营/管理
+A charity run for the school attracted hundreds.|run|跑/赛跑/奔跑
+The machine will run until midnight.|run|运转/运行
+The manager accepted a bank transfer.|bank|银行
+The boat approached the opposite bank.|bank|岸/堤
+The company will face serious risks overseas.|face|面对/面临
+The windows face west.|face|朝/向
+Please watch the road.|watch|看/注视
+You can watch a movie upstairs.|watch|观看/看
+I bought a gold watch for him.|watch|手表
+The coach will play the best players first.|play|派上场/让上场
+Can you play the flute?|play|演奏
+He can play the piano recording again.|play|播放
+Light luggage is easier to carry.|Light|轻的
+The traffic light changed to green.|light|灯
+Switch on the light blue button.|light|淡色的/浅色的
+We booked a tennis match for Saturday.|match|比赛
+I need a match to light the stove.|match|火柴
+Make a right turn at the corner.|right|右方的/右边
+A child has the right to learn.|right|权利
+She paid a service charge yesterday.|charge|费用
+The police will charge him tomorrow.|charge|控诉/加罪于
+My train leaves at five.|train|火车/列车
+They train new employees on Fridays.|train|训练/教育
+We cannot catch the last flight.|catch|赶上
+His enthusiasm will catch on.|catch|流行/受欢迎
+They want to save water at home.|save|节省
+Remember to save your photos.|save|保存
+Please raise the price slowly.|raise|提高
+The students will draw a map together.|draw|画
+They wanted to break a promise.|break|违反
+Never break a glass in the pool.|break|打破/弄破/弄坏
+The driver turned right around and went back.|right|直接/立即/马上
+The plant needs more sunlight.|plant|植物
+A power plant was built near the port.|plant|工厂
+Interest rates rose again.|Interest|利息
+Will this lead to success?|lead|导致/致使
+She was holding a broken spring.|spring|弹簧

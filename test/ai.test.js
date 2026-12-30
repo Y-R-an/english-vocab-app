@@ -197,7 +197,8 @@ test('phraseMessages 把选区和词数发出去，normalizePhrase 校验头尾'
 
   assert.deepEqual(normalizePhrase({ ok: true, head: 2, tail: 2, zh: '创作…与救赎' }, 6), { head: 2, tail: 2, zh: '创作…与救赎' });
   assert.equal(normalizePhrase({ ok: false }, 6), null, '不认就是 null');
-  assert.equal(normalizePhrase({ ok: true, head: 1, tail: 2 }, 6), null, '头不足 2 个词');
+  assert.deepEqual(normalizePhrase({ ok: true, head: 1, tail: 1, zh: '和…一样' }, 3), { head: 1, tail: 1, zh: '和…一样' });
+  assert.equal(normalizePhrase({ ok: true, head: 0, tail: 2 }, 6), null, '开头至少 1 个词');
   assert.equal(normalizePhrase({ ok: true, head: 2, tail: 5 }, 6), null, '尾超过 4 个词');
   assert.equal(normalizePhrase({ ok: true, head: 3, tail: 3 }, 6), null, '头尾之间没夹东西的按连续短语处理');
   assert.equal(normalizePhrase({ ok: true, head: 2, tail: 2 }, 4), null, '合起来超过选区');

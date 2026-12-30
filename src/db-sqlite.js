@@ -152,3 +152,7 @@ export function createOrder(userId, kind, ref, amountCents, credits) {
     .run(id, userId, kind, ref, amountCents, credits, 'mock-paid', now());
   return id;
 }
+
+export function creditHistory(userId){
+  return openDb().prepare('SELECT delta,reason,created_at FROM ledger WHERE user_id=? ORDER BY id DESC LIMIT 30').all(userId);
+}

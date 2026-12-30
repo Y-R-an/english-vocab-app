@@ -5,13 +5,13 @@ import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import {
-  PROMPT_VERSION, glossMessages, grammarMessages, translateMessages, alignMessages, phraseMessages, titleMessages, correctMessages,
+  PROMPT_VERSION, glossItems, glossMessages, grammarMessages, translateMessages, alignMessages, phraseMessages, titleMessages, correctMessages,
   parseJsonLoose, normalizeGlosses, normalizeGrammar, normalizeTranslations, normalizeAlign, normalizePhrase, normalizeTitle, normalizeCorrection,
 } from './src/ai.js';
 import { hashPassword, verifyPassword, newToken, parseCookies, cookieFor, clearCookie, validEmail, validPassword, SESSION_DAYS } from './src/auth.js';
 import {
   createUser, userByEmail, userById, addCredits, spendCredits, setPlan, createSession, sessionUser,
-  deleteSession, saveHistory, listHistory, getHistory, updateHistoryTitle, deleteHistory, countHistory, monthUsage,
+  deleteSession, saveHistory, listHistory, getHistory, updateHistoryTitle, deleteHistory, countHistory, monthUsage, creditHistory,
   createOrder, publicUser, openDb, now, upsertAdmin,
 } from './src/db.js';
 import { creditsFor, usageCost, PLANS, PACKS, planOf, FREE_CREDITS } from './src/credits.js';
@@ -72,8 +72,12 @@ const DENY = [/^\/data(\/|$)/, /^\/\.env/, /^\/\.cache(\/|$)/, /^\/\.git(\/|$)/,
 function resolveSafe(rawUrl) {
   const pathname = decodeURIComponent(String(rawUrl).split('?')[0]);
   if (DENY.some((re) => re.test(pathname))) return null;
-  // 应用只剩选词台当入口：打开就是粘贴框，没有首页
-  const rel = pathname === '/' ? 'public/select.html' : pathname.replace(/^\/+/, '');
+  // 首页是十学科入口；/subject/<id> 共用同一个工作台壳，由前端按 id 渲染。
+  const rel = pathname === '/'
+    ? 'index.html'
+    : /^\/subject\/[^/]+\/?$/.test(pathname)
+      ? 'public/subject.html'
+      : pathname.replace(/^\/+/, '');
   const abs = path.resolve(ROOT, rel);
   if (abs !== ROOT && !abs.startsWith(ROOT + path.sep)) return null;
   return abs;
@@ -286,13 +290,19 @@ async function callModel(messages, maxTokens, provider = null, opts = null) {
     }
     const j = await r.json();
     const content = j && j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content;
-    return { content: String(content || ''), usage: (j && j.usage) || {} };
+    return { content: String(content || ''), usage: {...j.usage,model:j.model||body.model,requestId:j.id} };
   };
   if (!opts || !opts.retry) {
     return send({ model, messages, response_format: { type: 'json_object' } });
   }
   // 重做：先试更会推理的模型（云端才有），不行再给原模型加思考强度，最后退回普通请求——
   // 兼容服务商对这些字段的支持参差，退到能跑为止，总比直接报错强。
+  // 短句结构化重做仍绕过缓存，避免推理输出占满 JSON 的生成额度。
+  if (opts.sentence) {
+    const [system,...rest]=messages;
+    return send({model, messages:[{...system,content:system.content+'\n'+RETRY_HINT[opts.retry]},...rest],
+      temperature:0.35,response_format:{type:'json_object'}});
+  }
   const msgs = withRetryHint(messages, opts.retry);
   const strong = provider ? '' : c.retryModel;
   if (strong && strong !== model) {
@@ -374,9 +384,9 @@ async function handleAi(req, res, user) {
   const cacheRead = byok || retry ? async () => null : cacheGet;
   const cacheWrite = byok || retry ? async () => {} : cachePut;
   const model = byok ? provider.model : cfg().model;
-  const retryOpt = retry ? { retry } : null;
+  const retryOpt = retry ? { retry, sentence: body.task==='grammar'||body.task==='translate' } : null;
 
-  const withMode = (obj) => Object.assign({ mode: byok ? 'byok' : 'cloud' }, obj);
+  const withMode = (obj) => Object.assign({ model, mode: byok ? 'byok' : 'cloud' }, obj);
   const cached = (payload) => send(res, 200, withMode(Object.assign(
     { ok: true, cached: true },
     byok ? {} : { charged: 0, balance: fresh ? fresh.credits : null },
@@ -385,10 +395,27 @@ async function handleAi(req, res, user) {
   const ok = (payload, usage) => {
     if (byok) return send(res, 200, withMode(Object.assign({ ok: true, cached: false }, payload, { usage: providerCost(usage || {}, provider) })));
     const s = settle(fresh, body.task, usage || {});
-    return send(res, 200, withMode(Object.assign({ ok: true, cached: false }, payload, { charged: s.credits, balance: s.creditedUser.credits })));
+    const baseUrl=cfg().base;
+    const estimate=providerHost({baseUrl})==='api.deepseek.com'
+      ? providerCost(usage||{},{model,baseUrl})
+      : {...s.cost,model:usage?.model||model,requestId:usage?.requestId,cacheHit:usage?.prompt_cache_hit_tokens,cacheMiss:usage?.prompt_cache_miss_tokens};
+    return send(res, 200, withMode(Object.assign({ ok: true, cached: false }, payload, { charged: s.credits, balance: s.creditedUser.credits, usage: estimate })));
   };
 
   try {
+    if (body.task === 'chat') {
+      const messages = (Array.isArray(body.messages) ? body.messages : []).slice(0, 20)
+        .map((m) => ({
+          role: m && m.role === 'assistant' ? 'assistant' : m && m.role === 'system' ? 'system' : 'user',
+          content: String(m && m.content || '').trim().slice(0, 12000),
+        }))
+        .filter((m) => m.content);
+      const total = messages.reduce((n, m) => n + m.content.length, 0);
+      if (!messages.length || total > 28000) return send(res, 400, { ok: false, error: 'bad-request' });
+      const maxTokens = Math.max(100, Math.min(4000, Number(body.maxTokens) || 1200));
+      const r = await callModel(messages, maxTokens, byok ? provider : null, retryOpt);
+      return ok({ content: r.content }, r.usage);
+    }
     if (body.task === 'title') {
       const text = String(body.text || '').replace(/\s+/g, ' ').trim().slice(0, 1600);
       if (!text) return send(res, 400, { ok: false, error: 'bad-request' });
@@ -417,9 +444,7 @@ async function handleAi(req, res, user) {
       return ok({ data }, r.usage);
     }
     if (body.task === 'gloss') {
-      const items = (Array.isArray(body.items) ? body.items : [])
-        .map((it) => ({ w: String(it && it.w || '').toLowerCase().slice(0, 40), ctx: String(it && it.ctx || '').slice(0, 240) }))
-        .filter((it) => it.w).slice(0, 40);
+      const items = glossItems(body.items);
       if (!items.length) return send(res, 400, { ok: false, error: 'bad-request' });
       items.sort((a, b) => a.w.localeCompare(b.w));
       const ck = sha(PROMPT_VERSION + '|gloss|' + model + '|' + JSON.stringify(items));
@@ -451,8 +476,8 @@ async function handleAi(req, res, user) {
     if (body.task === 'phrase') {
       const text = String(body.text || '').replace(/\s+/g, ' ').trim().slice(0, 300);
       const count = Number(body.count);
-      if (!text || !Number.isInteger(count) || count < 5 || count > 40) return send(res, 400, { ok: false, error: 'bad-request' });
-      const ck = sha(PROMPT_VERSION + '|phrase|' + model + '|' + count + '|' + text);
+      if (!text || !Number.isInteger(count) || count < 3 || count > 40) return send(res, 400, { ok: false, error: 'bad-request' });
+      const ck = sha(PROMPT_VERSION + '|phrase-v2|' + model + '|' + count + '|' + text);
       const hit = await cacheRead(ck);
       if (hit) return cached({ data: hit.data });
       const r = await callModel(phraseMessages(text, count), 300, byok ? provider : null, retryOpt);
@@ -480,15 +505,17 @@ async function handleAi(req, res, user) {
     }
     if (body.task === 'align') {
       const sentence = String(body.sentence || '').trim().slice(0, 600);
+      const reference = String(body.reference || '').trim().slice(0, 400);
+      const occurrences = Array.isArray(body.occurrences) ? body.occurrences.slice(0, 12).map(x => Number.isInteger(x) ? x : null) : [];
       const blanks = (Array.isArray(body.blanks) ? body.blanks : []).map((w) => String(w || '').trim().slice(0, 40)).filter(Boolean).slice(0, 12);
       if (!sentence || !blanks.length) return send(res, 400, { ok: false, error: 'bad-request' });
-      const ck = sha(PROMPT_VERSION + '|align|' + model + '|' + sentence + '|' + JSON.stringify(blanks));
+      const ck = sha(PROMPT_VERSION + '|align|' + model + '|' + sentence + '|' + JSON.stringify([blanks, reference, occurrences]));
       const hit = await cacheRead(ck);
       if (hit) return cached({ data: hit.data });
-      const r = await callModel(alignMessages(sentence, blanks), 800, byok ? provider : null, retryOpt);
+      const r = await callModel(alignMessages(sentence, blanks, reference, occurrences), 800, byok ? provider : null, retryOpt);
       const parsed = parseJsonLoose(r.content);
       if (!parsed) return send(res, 502, { ok: false, error: 'bad-json', raw: r.content.slice(0, 300) });
-      const data = normalizeAlign(parsed, blanks.length);
+      const data = normalizeAlign(parsed, blanks.length, reference);
       if (!data) return send(res, 502, { ok: false, error: 'bad-align', raw: r.content.slice(0, 300) });
       await cacheWrite(ck, data);
       return ok({ data }, r.usage);
@@ -528,9 +555,25 @@ const server = createServer(async (req, res) => {
     if (pathname === '/api/health' && req.method === 'GET') {
       return send(res, 200, { ok: true, app: 'evs', backend: true, version: '1.0.0' });
     }
+    if(pathname==='/api/folio/balance' && req.method==='GET'){
+      res.setHeader('Cache-Control','private, no-store');
+      if(!user)return send(res,401,{ok:false});
+      return send(res,200,{credits:user.credits,spent:monthUsage(user.id).credits,history:creditHistory(user.id)});
+    }
+    if (pathname==='/api/ai/balance' && req.method==='GET') {
+      res.setHeader('Cache-Control','private, no-store');
+      const c=cfg();
+      if (!c.key || user?.email!==ADMIN_EMAIL || !/^https:\/\/api\.deepseek\.com(?:\/v1)?$/.test(c.base)) return send(res,404,{ok:false});
+      try {
+        const r=await fetch('https://api.deepseek.com/user/balance',{headers:{Authorization:'Bearer '+c.key},redirect:'error',signal:AbortSignal.timeout(6000)});
+        if(!r.ok)throw Error();
+        const {is_available,balance_infos}=await r.json();
+        return send(res,200,{is_available,balance_infos});
+      } catch {return send(res,502,{ok:false})}
+    }
     if (pathname === '/api/ai/status') {
       const c = cfg();
-      return send(res, 200, { ok: true, configured: Boolean(c.key), model: c.model, base: c.base, promptVersion: PROMPT_VERSION, login: Boolean(user), byok: true, cloud: Boolean(c.key) });
+      return send(res, 200, { ok: true, configured: Boolean(c.key), balanceSupported:Boolean(c.key && user?.email===ADMIN_EMAIL && /^https:\/\/api\.deepseek\.com(?:\/v1)?$/.test(c.base)), model: c.model, base: c.base, promptVersion: PROMPT_VERSION, login: Boolean(user), byok: true, cloud: Boolean(c.key) });
     }
     // 价格与充值包是公开信息，未登录也能看
     if (pathname === '/api/billing/plans' && req.method === 'GET') return handleBilling(req, res, user, url);
@@ -557,8 +600,14 @@ const server = createServer(async (req, res) => {
   }
   const ext = path.extname(target);
   const headers = { 'content-type': TYPES.get(ext) || 'application/octet-stream', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'referrer-policy': 'same-origin' };
+  // 字典为静态资源，部署新版时重新验证。
+  if (ext === '.json' && target.includes('/src/data/')) {
+    headers['cache-control']='private, max-age=3600';
+    headers.etag='"'+info.size+'-'+Math.floor(info.mtimeMs)+'"';
+    if(req.headers['if-none-match']===headers.etag){res.writeHead(304,headers);res.end();return;}
+  }
   if (ext === '.html') {
-    headers['content-security-policy'] = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; font-src 'self' data:; frame-ancestors 'none'";
+    headers['content-security-policy'] = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; font-src 'self' data:; frame-ancestors " + (['ai.html','legal.html'].includes(path.basename(target)) ? "'self'" : "'none'");
   }
   res.writeHead(200, headers);
   createReadStream(target).pipe(res);

@@ -1,3 +1,4 @@
+import { notify } from './notice.js';
 import { PROVIDER_PRESETS } from '/src/providers.js';
 import { loadAiConfig, saveProvider, removeProvider, setActiveProvider, maskKey, presetOf } from '/public/ai-config.js';
 import { backendAvailable } from '/public/runtime.js';
@@ -54,14 +55,14 @@ function openForm(p) {
   $('priceIn').value = p && p.priceIn ? p.priceIn : '';
   $('priceOut').value = p && p.priceOut ? p.priceOut : '';
   if (!p) applyPreset('deepseek');
-  $('preset-note').textContent = '';
+
   $('form').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
 function applyPreset(id) {
   const p = presetOf(id);
   if (!p || id === 'custom') {
-    $('preset-note').textContent = p ? p.note : '';
+    if (p?.note) notify(p.note);
     return;
   }
   $('label').value = p.label;
@@ -69,7 +70,7 @@ function applyPreset(id) {
   $('model').value = p.model;
   $('priceIn').value = p.priceIn || '';
   $('priceOut').value = p.priceOut || '';
-  $('preset-note').textContent = p.note || '';
+  if (p.note) notify(p.note);
 }
 
 $('preset').innerHTML = PROVIDER_PRESETS.map((p) => '<option value="' + p.id + '">' + esc(p.label) + '</option>').join('');
@@ -115,7 +116,7 @@ $('form').addEventListener('submit', (e) => {
     priceIn: Number($('priceIn').value || 0),
     priceOut: Number($('priceOut').value || 0),
   });
-  if (!res.ok) { alert(res.error || '保存失败'); return; }
+  if (!res.ok) { notify(res.error || '保存失败'); return; }
   $('form').hidden = true;
   render();
 });

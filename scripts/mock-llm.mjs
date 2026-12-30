@@ -73,7 +73,16 @@ createServer(async (req, res) => {
   try {
     const j = JSON.parse(body || '{}');
     const user = (j.messages || []).find((m) => m.role === 'user');
-    payload = JSON.parse(user.content);
+    const content = String(user && user.content || '');
+    try {
+      payload = JSON.parse(content);
+    } catch {
+      // 语文 chat 的 user 是「说明文字 + JSON 数据区」，从第一个 { 到最后一个 } 取出。
+      const a = content.indexOf('{');
+      const b = content.lastIndexOf('}');
+      if (a < 0 || b <= a) throw new Error('no json');
+      payload = JSON.parse(content.slice(a, b + 1));
+    }
   } catch {
     return json(res, 400, { error: 'bad body' });
   }
@@ -110,6 +119,49 @@ createServer(async (req, res) => {
       spans.push({ i: payload.blanks[k].i, text: chars[pos] });
     }
     out = { zh: chars.join(''), spans };
+  } else if (payload.quote && ['word', 'phrase', 'sentence'].includes(payload.kind)) {
+    // 日语 AI：返回与 src/japanese/ai.js 约定一致的信封，读音用假名，罗马音留空由前端补。
+    const q = String(payload.quote || '').trim().slice(0, 120);
+    out = {
+      title: '模拟·' + (q.slice(0, 8) || '日语'),
+      reading: '',
+      romaji: '',
+      pos: payload.kind === 'word' ? '名词' : '',
+      gloss: '模拟释义：' + (q.slice(0, 24) || '选中的日语') + '。',
+      meaning: '这是模拟的语境义，用来验证 AI 结果能落到右栏。',
+      usage: '模拟语感：正式场合也能用。',
+      translation: payload.kind === 'sentence' ? '这是模拟的参考译文。' : '',
+      forms: [],
+      synonyms: [],
+      antonyms: [],
+      notes: [{ label: '模拟', text: '离线假模型返回。' }],
+      examples: [{ jp: q.slice(0, 30), reading: '', romaji: '', zh: '模拟例句' }],
+      structure: [],
+      points: [],
+      tokens: (Array.isArray(payload.tokens) ? payload.tokens : []).map((t) => ({
+        surface: t.surface,
+        reading: t.reading,
+        romaji: t.romaji,
+        pos: t.pos,
+        gloss: t.gloss || '模拟词义',
+        note: '',
+      })),
+    };
+  } else if (payload.kind && ['character','lexical','sentence','classical','appreciation'].includes(payload.kind)) {
+    // 语文工作台：按统一信封返回，evidence.quote 必须逐字等于选中文本。
+    const q = String(payload.selected || '').trim().slice(0, 80);
+    const kindLabel = { character: '字', lexical: '词', sentence: '句', classical: '文言', appreciation: '鉴赏' }[payload.kind] || '分析';
+    out = {
+      kind: payload.kind,
+      title: '模拟 · ' + (q.slice(0, 12) || kindLabel),
+      reading: payload.kind === 'character' && q === '谪' ? 'zhé' : '',
+      gloss: '模拟释义：' + (q || '选中的内容') + '在本句中的意思。',
+      tags: ['模拟', kindLabel, '离线测试'],
+      notes: [{ label: '类型', text: '按' + kindLabel + '分析。' }],
+      sections: [{ heading: '语境', text: '前文：' + String(payload.before || '').slice(-24) + '；后文：' + String(payload.after || '').slice(0, 24) }],
+      examples: q ? [{ text: q, note: '模拟例句，来自选中文本。' }] : [],
+      evidence: q ? [{ quote: q, note: '原文选中部分。' }] : [],
+    };
   } else if (typeof payload.text === 'string' && payload.text.trim()) {
     // 文档纠错：只改几个常见错字，保留原文其余部分
     const src = String(payload.text);

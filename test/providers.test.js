@@ -60,3 +60,7 @@ test('预置里有 DeepSeek、OpenAI、Ollama 和自定义', () => {
   const ollama = PROVIDER_PRESETS.find((p) => p.id === 'ollama');
   assert.match(ollama.baseUrl, /127\.0\.0\.1/);
 });
+
+test('providerCost retains a total even without a breakdown', () => {
+  assert.equal(providerCost({total_tokens:721}).totalTokens,721);
+});

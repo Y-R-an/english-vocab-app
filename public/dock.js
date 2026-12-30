@@ -1,6 +1,6 @@
 
 /* dock.js — 右下悬浮控件坞
- * 每个 .dock-item 收起时是 56 的圆角方块，展开时按 data-w/data-h 向左上长出；
+ * 每个 .dock-item 收起时是 42 的圆形按钮，展开时按 data-w/data-h 向左上长出；
  * 展开/收起的进度 p 直接驱动 morphTrack 的形态（圆环 ↔ 横条），
  * 所以「条蜷成圆环」和尺寸变化是同一根时间轴，不会出现两层动画对不齐。
  */
@@ -196,6 +196,7 @@ export function morphTrack(svg, opts = {}) {
 
 /* 控件坞本体：负责开合、悬停、点击外部、动效尺寸，并把进度喂给 rail。 */
 export function mountDock(root, hooks = {}) {
+  const size = parseFloat(getComputedStyle(root).getPropertyValue('--dock-size')) || 42;
   const HOVER = window.matchMedia('(hover: hover) and (pointer: fine)');
   const items = new Map();
   let openId = '';
@@ -207,20 +208,20 @@ export function mountDock(root, hooks = {}) {
     if (!shell) return;
     const item = {
       id, el, shell, face,
-      W: Number(el.dataset.w) || 200,
-      H: Number(el.dataset.h) || 56,
-      H0: Number(el.dataset.h) || 56,
+      W: Number(el.dataset.w) || size,
+      H: Number(el.dataset.h) || size,
+      H0: Number(el.dataset.h) || size,
       p: 0, anim: 0, open: false, pinned: false, held: false, rail: null, closeTimer: 0,
     };
-    shell.style.width = '56px';
-    shell.style.height = '56px';
+    shell.style.width = size + 'px';
+    shell.style.height = size + 'px';
     el.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => closeItem(item, true)));
     items.set(id, item);
   });
 
   function apply(item) {
-    const w = 56 + (item.W - 56) * item.p;
-    const h = 56 + (item.H - 56) * item.p;
+    const w = size + (item.W - size) * item.p;
+    const h = size + (item.H - size) * item.p;
     item.shell.style.width = w.toFixed(2) + 'px';
     item.shell.style.height = h.toFixed(2) + 'px';
     if (item.rail) item.rail.draw(w, h, item.p);
@@ -228,6 +229,12 @@ export function mountDock(root, hooks = {}) {
 
   function animate(item, to, then) {
     cancelAnimationFrame(item.anim);
+    // 独立弹层不改变按钮外框，避免向相邻工具扩张。
+    if (item.W === size && item.H === size) {
+      item.p = to;
+      if (then) then();
+      return;
+    }
     const from = item.p;
     if (Math.abs(to - from) < 0.001) {
       item.p = to;
@@ -318,8 +325,8 @@ export function mountDock(root, hooks = {}) {
       const it = items.get(id);
       if (!it) return;
       it.rail = rail;
-      const w = parseFloat(it.shell.style.width) || 56;
-      const h = parseFloat(it.shell.style.height) || 56;
+      const w = parseFloat(it.shell.style.width) || size;
+      const h = parseFloat(it.shell.style.height) || size;
       rail.draw(w, h, it.p);
     },
     hold(id, on) { const it = items.get(id); if (it) it.held = Boolean(on); },

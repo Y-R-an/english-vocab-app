@@ -90,18 +90,40 @@ export function providerFingerprint(provider) {
   return (h >>> 0).toString(36).padStart(7, '0');
 }
 
-// BYOK 的「消耗额度」：按服务商单价估算金额；没填单价就只回 tokens。
-export function providerCost(usage = {}, provider = {}) {
-  const promptTokens = Number(usage.prompt_tokens || 0);
-  const completionTokens = Number(usage.completion_tokens || 0);
-  const pin = Number(provider.priceIn || 0);
-  const pout = Number(provider.priceOut || 0);
-  const priced = pin > 0 || pout > 0;
-  return {
-    promptTokens,
-    completionTokens,
-    totalTokens: promptTokens + completionTokens,
-    costYuan: priced ? (promptTokens * pin + completionTokens * pout) / 1e6 : null,
-    priced,
-  };
+// Estimates only. https://api-docs.deepseek.com/zh-cn/quick_start/pricing/
+const holidays={
+  2026:[[101,103],[215,223],[404,406],[501,505],[619,621],[925,927],[1001,1007]],
+  2027:[[101,103],[205,213],[403,405],[501,505],[609,609],[915,915],[1001,1007]],
+};
+function peakTime(at){
+  const d=new Date(at+8*3600000), h=d.getUTCHours(), date=(d.getUTCMonth()+1)*100+d.getUTCDate();
+  if(!d.getUTCDay()||d.getUTCDay()===6||h<9||h>=18||(h>=12&&h<14))return false;
+  const calendar=holidays[d.getUTCFullYear()];
+  return calendar?!calendar.some(([a,b])=>date>=a&&date<=b):null;
+}
+export function providerCost(usage={},provider={},at=Date.now()){
+  const count=v=>Number.isSafeInteger(v)&&v>=0?v:null;
+  const i=count(usage.prompt_tokens),o=count(usage.completion_tokens);
+  let hit=count(usage.prompt_cache_hit_tokens??usage.prompt_tokens_details?.cached_tokens);
+  let miss=count(usage.prompt_cache_miss_tokens);
+  if(i!=null){
+    if(hit==null&&miss!=null&&miss<=i)hit=i-miss;
+    if(miss==null&&hit!=null&&hit<=i)miss=i-hit;
+  }
+  const model=usage.model||provider.model||'';
+  const totalTokens=count(usage.total_tokens)??((i||0)+(o||0));
+  const complete=i!=null&&o!=null&&totalTokens===i+o&&totalTokens>0;
+  let costYuan=null,priceVersion='自定义';
+  if(providerHost(provider)==='api.deepseek.com'){
+    const peak=peakTime(at);
+    const rates=/^deepseek-(?:flash|v4-flash(?:-vision-exp)?|v4[.]1-flash-1214)$/i.test(model)?[.02,1,4]:
+      /^deepseek-v4-pro(?:-0813)?$/i.test(model)?[.15,4.5,13.5]:null;
+    priceVersion='DS-2026-12 · '+(peak===null?'时段待核算':peak?'高峰':'空闲');
+    if(complete&&rates&&peak!==null&&hit!=null&&miss!=null&&hit+miss===i)
+      costYuan=(peak?2:1)*(hit*rates[0]+miss*rates[1]+o*rates[2])/1e6;
+  }else if(complete&&(provider.priceIn>0||provider.priceOut>0)){
+    costYuan=(i*(provider.priceIn||0)+o*(provider.priceOut||0))/1e6;
+  }
+  return {model,requestId:usage.requestId,promptTokens:i,completionTokens:o,totalTokens,
+    cacheHit:hit,cacheMiss:miss,costYuan,priced:costYuan!=null,priceVersion};
 }

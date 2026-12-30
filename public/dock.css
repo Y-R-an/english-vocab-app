@@ -1,29 +1,14 @@
-/* dock.css — 右下悬浮控件坞（选词台专用）
-   收起是 56 的圆角方块，展开向左上长出；尺寸由 dock.js 逐帧写内联样式，
-   这里只管材质、层级和内部排布。 */
-
-.dock {
-  position: fixed;
-  right: 18px;
-  bottom: 18px;
-  z-index: 30;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 10px;
-  transition: opacity .3s ease, transform .3s ease;
-}
-body.history-open .dock { opacity: 0; pointer-events: none; transform: translateX(12px); }
-
-.dock-item { position: relative; width: 56px; height: 56px; }
+/* 工具组由共享导航栏定位。 */
+body.history-open .dock { opacity: 0; pointer-events: none; }
+.dock-item { position: relative; width: var(--dock-size, 42px); height: var(--dock-size, 42px); }
 
 .dock-shell {
   position: absolute;
   right: 0;
   bottom: 0;
-  width: 56px;
-  height: 56px;
-  border-radius: 18px;
+  width: var(--dock-size, 42px);
+  height: var(--dock-size, 42px);
+  border-radius: calc(var(--dock-size) / 2);
   background: rgba(255, 252, 248, .9);
   /* 描边走 inset 阴影而不是 border：border 会把内盒缩掉 1px，
      绝对定位的 .dock-rail 以 padding box 为原点，环就会整体偏右下 1px */
@@ -46,13 +31,13 @@ body.history-open .dock { opacity: 0; pointer-events: none; transform: translate
   right: 0;
   bottom: 0;
   z-index: 2;
-  width: 56px;
-  height: 56px;
+  width: var(--dock-size, 42px);
+  height: var(--dock-size, 42px);
   display: grid;
   place-items: center;
   padding: 0;
   border: 0;
-  border-radius: 18px;
+  border-radius: calc(var(--dock-size) / 2);
   background: transparent;
   color: inherit;
   font: inherit;
@@ -62,7 +47,7 @@ body.history-open .dock { opacity: 0; pointer-events: none; transform: translate
 .dock-face:focus-visible { outline: 2px solid rgba(28, 26, 23, .4); outline-offset: 2px; }
 .dock-item.open .dock-face--pass { pointer-events: none; }
 
-.dock-icon { width: 20px; height: 20px; display: block; }
+.dock-icon { width: var(--corner-icon); height: var(--corner-icon); display: block; }
 
 .dock-cap {
   position: absolute;
@@ -94,7 +79,7 @@ body.history-open .dock { opacity: 0; pointer-events: none; transform: translate
 .dock-body {
   position: absolute;
   left: 0;
-  right: 56px;
+  right: var(--dock-size, 42px);
   top: 0;
   bottom: 0;
   z-index: 1;
@@ -119,37 +104,30 @@ body.history-open .dock { opacity: 0; pointer-events: none; transform: translate
 }
 .dock-item.open .level-hit { pointer-events: auto; }
 
-/* AI 面板 */
-.ai-body b { font-size: 12.5px; font-weight: 600; white-space: nowrap; }
-.ai-body span { font-size: 11.5px; color: var(--muted, #8b8377); white-space: nowrap; }
-.ai-set {
-  margin-left: auto;
-  font-size: 11.5px;
-  color: var(--muted, #8b8377);
-  text-decoration: none;
-  border-bottom: 1px solid rgba(28, 26, 23, .18);
-  white-space: nowrap;
-}
-.ai-set:hover { color: var(--ink, #1c1a17); }
-.dock-dot {
-  display: block;
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: #c8c2b8;
-  transition: background .3s ease, box-shadow .3s ease;
-}
-.dock-dot[data-on="1"] { background: #5fa86b; box-shadow: 0 0 0 4px rgba(95, 168, 107, .14); }
-
-
-/* 篮子面板 */
+/* 统计浮层独立于按钮，竖排向左、横排向上。 */
 .basket-body {
-  display: block;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding: 14px 12px 14px 18px;
+  display: grid;
+  place-items: center;
+  inset: 0 calc(100% + 10px) auto auto;
+  width: max-content;
+  max-width: calc(100vw - 24px);
+  min-height: var(--dock-size, 42px);
+  padding: 8px 15px;
+  border-radius: calc(var(--dock-size) / 2);
+  background: #fff;
+  box-shadow: 0 4px 18px #0002, inset 0 0 0 1px #0001;
+  visibility: hidden;
+  pointer-events: none;
 }
-.bk-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 10px; }
+html[data-theme="dark"] .basket-body { background: #222; }
+.dock-item.open .basket-body { visibility: visible; pointer-events: auto; transition-delay: 0s; }
+.dock-item[data-dock=basket].open::before {
+  content: "";
+  position: absolute;
+  inset: 0 100% 0 auto;
+  width: 10px;
+}
+.bk-head { display: flex; align-items: baseline; gap: 8px; margin: 0; }
 .bk-head b { font-size: 13px; font-weight: 600; }
 .bk-view {
   margin-left: auto;
@@ -198,7 +176,7 @@ body.history-open .dock { opacity: 0; pointer-events: none; transform: translate
   padding: 0 5px;
   border-radius: 9px;
   background: var(--ink, #1c1a17);
-  color: #fbf8f3;
+  color: #fff;
   font: 11px/18px "PingFang SC", "Hiragino Sans GB", system-ui, sans-serif;
   text-align: center;
   pointer-events: none;
@@ -210,8 +188,8 @@ body.history-open .dock { opacity: 0; pointer-events: none; transform: translate
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  width: 56px;
-  padding: 0 17px;
+  width: var(--dock-size, 42px);
+  padding: 0 calc((var(--dock-size) - var(--corner-icon)) / 2);
   border: 0;
   background: rgba(255, 252, 248, .9);
   cursor: pointer;
@@ -234,13 +212,12 @@ body.history-open .dock { opacity: 0; pointer-events: none; transform: translate
 .dock-btn:focus-visible .dock-label { opacity: 1; transition-delay: .1s; }
 .dock-btn:focus-visible { outline: 2px solid rgba(28, 26, 23, .35); outline-offset: 2px; }
 
-.dock-cta { background: var(--ink, #1c1a17); color: #fbf8f3; box-shadow: 0 14px 32px -20px rgba(40, 32, 24, .55), 0 2px 7px -4px rgba(40, 32, 24, .2); }
-.dock-cta .dock-label { color: #fbf8f3; }
+.dock-cta { background: var(--ink, #1c1a17); color: #fff; box-shadow: 0 14px 32px -20px rgba(40, 32, 24, .55), 0 2px 7px -4px rgba(40, 32, 24, .2); }
+.dock-cta .dock-label { color: #fff; }
 .dock-cta:hover { background: #322e28; }
 
 @media (max-width: 760px) {
-  .dock { right: 12px; bottom: 12px; gap: 8px; }
-  .dock-btn:hover { width: 56px; }
+  .dock-btn:hover { width: var(--dock-size, 42px); }
   .dock-item:hover .dock-label { opacity: 0; }
   .dock-btn:active { width: var(--w, 180px); }
   .dock-btn:active .dock-label { opacity: 1; }
@@ -248,4 +225,56 @@ body.history-open .dock { opacity: 0; pointer-events: none; transform: translate
 
 @media print {
   .dock { display: none !important; }
+}
+
+
+/* 实时 Token 栏并入右下竖排控件坞：收起时与其它按钮同为 42 的圆形按钮。
+   按钮排在竖排最下方，明细向左侧展开，避免盖住上方按钮。 */
+.dock > .token-meter {
+  position: relative;
+  width: var(--dock-size, 42px);
+  height: var(--dock-size, 42px);
+  flex: 0 0 var(--dock-size, 42px);
+}
+.dock > .token-meter .token-face {
+  width: 100%;
+  height: 100%;
+  flex-direction: column;
+  gap: 1px;
+  border-radius: calc(var(--dock-size) / 2);
+  background: rgba(255, 252, 248, .9);
+  box-shadow: inset 0 0 0 1px rgba(28, 26, 23, .1), 0 14px 32px -20px rgba(40, 32, 24, .55), 0 2px 7px -4px rgba(40, 32, 24, .2);
+  backdrop-filter: blur(12px) saturate(1.08);
+  -webkit-backdrop-filter: blur(12px) saturate(1.08);
+  color: var(--ink, #1c1a17);
+  transition: background-color .2s ease, box-shadow .2s ease, transform .2s ease;
+}
+.dock > .token-meter .token-face:hover,
+.dock > .token-meter.open .token-face {
+  background: rgba(255, 253, 249, .98);
+  box-shadow: inset 0 0 0 1px rgba(28, 26, 23, .18), 0 16px 34px -20px rgba(40, 32, 24, .58), 0 2px 7px -4px rgba(40, 32, 24, .2);
+}
+.dock > .token-meter .token-face:active { transform: translateY(0) scale(.97); }
+.dock > .token-meter strong {
+  max-width: calc(100% - 6px);
+  overflow: hidden;
+  color: var(--ink, #1c1a17);
+  font-size: 12px;
+  line-height: 1.15;
+  white-space: nowrap;
+}
+.dock > .token-meter strong[data-long] { font-size: 10px; letter-spacing: -.02em; }
+.dock .token-breakdown {
+  top: auto;
+  right: calc(100% + 10px);
+  bottom: 0;
+  width: min(238px, calc(100vw - 96px));
+  max-height: min(340px, calc(100dvh - 80px));
+  transform-origin: bottom right;
+  animation-name: tokenPopLeft;
+}
+.dock > .token-meter.open::after { top:0; bottom:0; right:100%; width:12px; }
+@keyframes tokenPopLeft {
+  from { opacity: 0; transform: translateX(6px) scale(.97); }
+  to { opacity: 1; transform: none; }
 }

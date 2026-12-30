@@ -24,19 +24,564 @@
   .steps,
   .sep.steps-sep { display: none; }
 }
-/* 换页时纸页本身不重画：同一张纸在位置上滑动/缩放，纸面里的内容交叉淡入（Chrome 跨文档 View Transitions）
-   注意：@view-transition 的 opt-in 写在每页 <head> 的内联 style 里——Chromium 对样式表里的 opt-in 有已知问题，
-   会报 ViewTransition opt-in disabled 并直接跳过过渡。 */
-::view-transition-group(paper) {
-  animation-duration: 360ms;
-  animation-timing-function: cubic-bezier(0.22, 0.61, 0.36, 1);
+/* 同一个屏幕框架，长内容只在框内滚动。打印时由各页独立控制。 */
+@media screen {
+  /* 浅色工作区只保留环境光，竖屏舞台透明时也露出同一白底。 */
+  html:not([data-theme="dark"]) :is(.flow-select, .flow-exam, .flow-sheet):not(.print-a4) {
+    --stage-background: #fff;
+    background: var(--stage-background);
+  }
+  :is(.flow-select, .flow-exam, .flow-sheet):not(.print-a4) {
+    /* 大屏限制阅读行长，窗口缩小时优先收紧两侧留白。 */
+    --frame-top: clamp(12px, 3.2dvh, 40px);
+    --rail-width: clamp(208px, calc(38vw - 218px), 410px);
+    --rail-gap: clamp(20px, calc(6vw - 47px), 60px);
+    --frame-width: min(1160px, calc(100vw - 2 * max(78px, var(--corner-x) + 60px) - var(--rail-gap) - var(--rail-width)));
+    --frame-left: calc((100vw - var(--frame-width) - var(--rail-width) - var(--rail-gap) - 12px) / 2);
+    --frame-height: calc(100dvh - 2 * var(--frame-top));
+    --frame-radius: clamp(20px, 3.6vmin, 32px);
+    /* 两角共用左上导航的尺寸、间距及安全区内边距。 */
+    --dock-size: 42px;
+    --corner-gap: 9px;
+    --corner-x: 1.5vw;
+    --corner-y: max(14px, 2.1vh);
+    --corner-direction: column;
+    --corner-icon: 18px;
+    --drawer-time: 260ms;
+    overflow: hidden;
+    height: 100dvh;
+  }
+  .flow-select .stage {
+    grid-template-columns: var(--frame-width) var(--rail-width);
+    gap: var(--rail-gap); padding: var(--frame-top) 0 0 var(--frame-left);
+    height: 100dvh; grid-template-rows: var(--frame-height);
+  }
+  .flow-sheet:not(.print-a4) { display: flow-root; }
+  .flow-exam .scroll { padding: 0; overflow: hidden; }
+  .flow-exam .paper, .flow-sheet:not(.print-a4) .stage {
+    margin: var(--frame-top) auto 0;
+    width: var(--frame-width); height: var(--frame-height);
+    overflow: auto; overscroll-behavior: contain; scrollbar-width: thin;
+    scrollbar-color: rgba(43,38,33,.16) transparent;
+    background: var(--frame-color, #fffcf8); border-radius: var(--frame-radius); box-shadow: var(--paper-shadow);
+    view-transition-name: paper;
+  }
+  .flow-exam { --frame-color: var(--paper); }
+  .flow-exam .paper { padding: clamp(22px,3vw,46px); container-type: inline-size; }
+  .flow-sheet:not(.print-a4) .stage { display: block; padding: 0; }
+  .flow-sheet:not(.print-a4) .page { background: transparent; box-shadow: none; }
+  .flow-sheet:not(.print-a4) .page + .page { border-top: 1px solid var(--hair); }
+  .flow-select #paper { view-transition-name: paper; border-radius: var(--frame-radius); }
+  .flow-select .paper, .flow-exam .paper, .flow-sheet .stage, .history {
+    transition: transform var(--drawer-time) var(--ease);
+  }
+  .history-open:is(.flow-exam,.flow-sheet):not(.print-a4) :is(.paper,.stage) {
+    transform: translateX(min(calc(var(--hist-w) / 2), calc((100vw - var(--frame-width)) / 2 - 12px)));
+  }
+  .flow-select .rail { transition: opacity 160ms, transform var(--drawer-time) var(--ease); }
 }
-/* 旧纸面先稳住一瞬再淡出，新纸面随后淡入：牌子（纸）在动，内容只是换了，不是叠着两张纸 */
-::view-transition-old(paper) {
-  animation: 200ms ease 60ms both paper-old;
+/* 收起独立侧栏时沿用同一张纸。空词栏不占高度，长词表最多用一半。 */
+@media screen and (width <= 1120px) {
+  :is(.flow-select, .flow-exam, .flow-sheet):not(.print-a4) {
+    --frame-width: min(736px, calc(100vw - 24px));
+  }
+  .flow-exam .paper { padding: clamp(14px,3vw,30px); }
+  .flow-select .stage {
+    width: var(--frame-width); height: var(--frame-height); margin: var(--frame-top) auto 0;
+    border-radius: var(--frame-radius); background: var(--paper); box-shadow: var(--paper-shadow);
+    display: flex; flex-direction: column; padding: 0; gap: 0; overflow: hidden; view-transition-name: paper;
+  }
+  .flow-select #paper {
+    flex: 1 1 0; height: auto; view-transition-name: none; border-radius: 0; box-shadow: none;
+  }
+  .flow-select .rail {
+    margin: 0 16px; width: auto; height: auto; flex: 0 1 auto; max-height: 48%;
+    border-top: 1px solid var(--line); --rail-head: clamp(36px,6dvh,54px);
+  }
+
+  .flow-select .rail-sec { margin-bottom: 12px; }
+  .flow-select .rail-scroll { padding: 0 0 8px; }
+  .flow-select .paper-inner { padding: clamp(14px,3vh,30px) clamp(16px,4vw,34px); }
+  .flow-sheet:not(.print-a4) .page { border-radius: 0; }
+  .history-open:is(.flow-exam,.flow-sheet):not(.print-a4) :is(.paper,.stage),
+  .flow-select.history-open #paper { transform: none; }
 }
-::view-transition-new(paper) {
-  animation: 220ms ease 120ms both paper-new;
+@media screen and (width < 904px) {
+  :is(.flow-select, .flow-exam, .flow-sheet):not(.print-a4) {
+    --frame-top: 58px;
+  }
+
+
+  .flow-select .rail .list .g { overflow-wrap: anywhere; }
 }
-@keyframes paper-old { from { opacity: 1; } to { opacity: 0; } }
-@keyframes paper-new { from { opacity: 0; } to { opacity: 1; } }
+@media screen and (904px <= width <= 1120px) {
+  :is(.flow-select, .flow-exam, .flow-sheet):not(.print-a4) {
+    --normal-inset: clamp(12px, 3.2dvh, 40px);
+    --frame-top: max(var(--normal-inset), calc(510px - 50vw));
+    --frame-height: calc(100dvh - var(--frame-top) - max(var(--normal-inset), 532px - 50vw));
+  }
+
+}
+/* 横屏或分屏时，避免把原文挤成两三行。 */
+@media screen and (560px <= width <= 1120px) and (height < 540px), screen and (904px <= width <= 1120px) and (height < 680px) {
+  .flow-select .stage { flex-direction: row; }
+  .flow-select .rail {
+    flex: 0 0 33%; max-height: none; margin-left: 0; padding-left: 10px;
+    border: 0; border-left: 1px solid var(--line);
+  }
+  /* 左右分栏提前留出词栏宽度，首选和清空时原文不重新换行。 */
+
+  .flow-select .paper-inner { padding-right: 16px; }
+  .flow-select .rail-scroll { overflow-x: hidden; }
+  .flow-select .rail .list li { flex-wrap: wrap; gap: 4px; padding-block: 5px; }
+}
+/* 上下堆叠时原文和词栏各自拥有独立的底板。
+   条件与上方“横屏/分屏改为左右排”的规则互补，即只要实际是上下堆叠布局就生效；
+   不看 orientation，避免近正方形窗口宽略大于高时漏掉。 */
+@media screen and (width < 560px),
+  screen and (560px <= width < 904px) and (min-height: 540px),
+  screen and (904px <= width <= 1120px) and (min-height: 680px) {
+  .flow-select .stage {
+    background: transparent;
+    box-shadow: none;
+    border-radius: 0;
+    overflow: visible;
+  }
+  .flow-select #paper {
+    background: var(--paper);
+    border-radius: var(--paper-radius-compact);
+    box-shadow: var(--paper-shadow);
+  }
+  .flow-select .rail {
+    background: transparent;
+    border-top: 0;
+  }
+}
+/* 仅对可见框架做位移与淡入，不为每一张 A4 分别生成快照。 */
+::view-transition-group(paper), ::view-transition-group(root) {
+  animation-duration: 190ms; animation-timing-function: var(--ease);
+}
+::view-transition-old(paper), ::view-transition-old(root) { animation: none; mix-blend-mode: normal; }
+::view-transition-new(paper), ::view-transition-new(root) {
+  animation: flow-in 160ms ease-out both; mix-blend-mode: normal;
+}
+@keyframes flow-in { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
+  .history, .flow-select .paper, .flow-select .rail, .flow-exam .paper, .flow-sheet .stage { transition: none; }
+  .flow-select .rail-sec.on, .flow-select .list li { animation: none; }
+}
+
+/* 每篇用量按钮并入各页右下角控件坞，导出和打印时隐藏；按钮材质与落位分别见 dock.css / action-dock.css。 */
+.token-meter { display:none; }
+@media screen {
+  .token-meter {
+    position:relative; display:block; color:var(--ink-soft,#655e55);
+    font:11px/1.45 var(--sans); font-variant-numeric:tabular-nums;
+  }
+  body:is(.print-a4,.history-open) .token-meter { visibility:hidden; pointer-events:none; }
+  .token-meter .token-face {
+    display:flex; align-items:center; justify-content:center; gap:6px;
+    border:0; padding:0; background:transparent; color:inherit; font:inherit;
+    cursor:pointer; -webkit-tap-highlight-color:transparent;
+  }
+  .token-meter .token-face:focus-visible { outline:2px solid rgba(28,26,23,.4); outline-offset:2px; }
+  .token-meter .token-face strong { color:var(--ink); font-weight:600; font-variant-numeric:tabular-nums; }
+  .token-breakdown {
+    position:absolute; z-index:20; width:min(238px, calc(100vw - 24px));
+    padding:15px 16px 14px; border:1px solid rgba(0,0,0,.08); border-radius:16px;
+    background:var(--paper); color:var(--ink,#1c1a17);
+    box-shadow:0 26px 64px -30px rgba(58,42,28,.5), 0 2px 8px rgba(58,42,28,.06);
+    font-size:13px; max-height:calc(100dvh - 100px - env(safe-area-inset-bottom,0px)); overflow:auto;
+    transform-origin:bottom right; animation:tokenPop .18s cubic-bezier(.22,.61,.36,1);
+  }
+  .token-breakdown[hidden] { display:none; }
+  /* 按钮与面板之间的空隙也算悬停区域（放在按钮上，避免被面板的滚动容器裁剪）。 */
+  .token-meter::after { content:''; position:absolute; z-index:21; display:none; }
+  .token-meter.open::after { display:block; }
+  .token-breakdown > b { font-size:13px; font-weight:600; }
+  .token-ai { display:flex; align-items:center; gap:7px; margin:-2px 0 12px; padding-bottom:10px; border-bottom:1px solid rgba(43,38,33,.08); }
+  .token-ai-dot { flex:none; width:8px; height:8px; border-radius:50%; background:#c8c2b8; transition:background .3s ease, box-shadow .3s ease; }
+  .token-ai-dot[data-on="1"] { background:#5fa86b; box-shadow:0 0 0 3px rgba(95,168,107,.14); }
+  .token-ai b { font-size:12px; font-weight:600; white-space:nowrap; }
+  .token-ai span { font-size:11px; color:var(--muted,#776e61); white-space:nowrap; }
+  .token-ai .ai-set { margin-left:auto; font-size:11px; color:var(--muted,#776e61); text-decoration:none; border-bottom:1px solid rgba(28,26,23,.18); white-space:nowrap; }
+  .token-ai .ai-set:hover { color:var(--ink,#1c1a17); }
+  .token-rows { margin:9px 0; }
+  .token-rows > div { display:flex; justify-content:space-between; padding:3px 0; }
+  .token-rows > div:nth-child(4) { border-top:1px solid rgba(43,38,33,.1); margin-top:6px; padding-top:9px; }
+  .token-breakdown small { color:var(--muted,#776e61); font-size:11px; line-height:1.5; }
+  /* 没有页面按钮坞时的独立兜底样式。 */
+  .token-meter[data-host="floating"] { position:fixed; right:var(--corner-x); bottom:var(--corner-y); z-index:46; }
+  .token-meter[data-host="floating"] .token-face {
+    width:var(--dock-size); height:var(--dock-size); flex-direction:column; gap:1px; border-radius:18px;
+    background:rgba(255,252,248,.9);
+    box-shadow:inset 0 0 0 1px rgba(28,26,23,.1), 0 14px 32px -20px rgba(40,32,24,.55), 0 2px 7px -4px rgba(40,32,24,.2);
+    backdrop-filter:blur(12px) saturate(1.08); -webkit-backdrop-filter:blur(12px) saturate(1.08);
+  }
+  .token-meter[data-host="floating"] strong { font-size:12px; line-height:1.15; }
+  .token-meter[data-host="floating"] .token-breakdown { right:0; bottom:calc(100% + 10px); }
+  .token-meter[data-host="floating"].open::after { left:0; right:0; bottom:100%; height:12px; }
+}
+@keyframes tokenPop {
+  from { opacity:0; transform:translateY(6px) scale(.97); }
+  to { opacity:1; transform:none; }
+}
+@keyframes tokenPopLeft {
+  from { opacity:0; transform:translateX(6px) scale(.97); }
+  to { opacity:1; transform:none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .token-breakdown { animation:none; }
+}
+
+#scale-host {position:relative;display:inline-flex;z-index:6}
+#scale-host button,.freq-actions button,#freq-close {font:600 16px/1 var(--serif);border:1px solid #72553220;color:#655c51;background:#fffaf095;border-radius:11px;cursor:pointer;padding:0 8px;height:34px}
+#scale-host small {font-size:.72em}
+#scale-host button:disabled {opacity:.45}
+.reading-size:not([hidden]) {display:flex;position:absolute;right:0;top:100%;background:var(--paper);border-radius:13px;box-shadow:0 6px 20px #46332120;white-space:nowrap;padding:3px}
+#reading-reset {font-size:13px!important}
+@media screen {
+ .rail-bar {display:flex;align-items:center;gap:6px;flex:none;height:var(--rail-head);position:relative;z-index:4}
+ .rail-bar .rail-title {flex:1;margin:0;padding:0;font-size:clamp(19px,2vw,30px)}
+ .rail-bar #rail-mini {position:static;transform:none;height:34px;width:34px}
+ .rail-sec>.rail-title {display:none}
+ .flow-select .rail:not(:has(.rail-sec.on)) .rail-scroll{display:none}
+ .flow-select .rail-scroll {overflow-anchor:none}
+ .rail .list li,.flow-exam .paper section,.flow-exam header .sub,.flow-exam h1 {zoom:var(--reading-scale,1)}
+ .flow-exam .paper header {position:relative}
+ .flow-exam #scale-host {margin-left:6px}
+ #paper .paper-inner {overflow-anchor:none}
+}
+#frequency {border:1px solid #52371918;box-shadow:0 18px 66px #38281630;position:fixed;inset:0;margin:auto;max-width:min(390px,94vw);width:94vw;background:#e1d9ce;padding:14px;border-radius:20px;color:var(--ink)}
+.freq-track,.freq-actions,.freq-top {display:flex;align-items:center;justify-content:space-between;gap:8px}
+.freq-track {background:#fffdf8;position:relative;margin:13px 0;border-radius:13px;height:52px}
+#level-hit {position:absolute;inset:0;pointer-events:auto;opacity:1}
+.freq-actions button,#frequency output {font:14px var(--sans)}
+.freq-actions button:first-child {flex:1}
+#freq-close {border:0;background:none}
+#bk-groups {display:none}
+
+
+:root {--c-n: #f3be92; --c-v: #b3dc9c; --c-adj: #a6c8f0; --c-adv: #c9aeef; --c-pron: #f5bcae; --c-other: #d7d1c7; --c-x: #e4ded2;}
+.edge-light {pointer-events:none;position:fixed;inset:0;overflow:hidden;z-index:0;contain:strict}
+.edge-light canvas {display:block;width:100%;height:100%}
+.flow-exam .scroll,.flow-sheet .stage {position:relative}
+body:not(.print-a4) .pending:not(button) {background:#e7dece72;border-radius:6px;animation:quiet 1.7s ease-in-out alternate infinite}
+.loading-text {white-space:pre-wrap;line-height:1.52;font-size:calc(clamp(17px, 1.55vw, 25px) * var(--reading-scale, 1));opacity:.65}
+@keyframes quiet {to{opacity:.54}}
+@media (prefers-reduced-motion:reduce){.pending:not(button){transition:none;animation:none}}
+@media print {.edge-light {display:none}}
+
+
+@media(prefers-reduced-motion:reduce){body:not(.print-a4) .pending:not(button){animation:none}}
+@media print {body .pending:not(button){animation:none!important;background:transparent!important}}
+#frequency::backdrop {background:#3327184a}
+#frequency .freq-track {overflow:hidden}
+#frequency #freq-svg {display:block;width:100%}
+#frequency .freq-actions button {border-radius:9px}
+#frequency button:disabled {opacity:.48}
+#frequency button:focus-visible {outline:2px solid #94613b}
+
+
+/* 材质只作用于屏幕工作区。正文、标注色和打印纸张仍使用各自的原始色值。 */
+@media screen {
+  :is(.flow-select,.flow-exam,.flow-sheet):not(.print-a4) {
+    --surface-page: rgb(255 255 255 / .84);
+    --surface-rail: rgb(255 255 255 / .24);
+    --paper-shadow: 0 2px 6px #00000009, 0 18px 48px #00000015;
+    --surface-button: rgb(255 255 255 / .59);
+    --surface-float: rgb(255 255 255 / .71);
+    --surface-pop: rgb(255 255 255 / .94);
+    --surface-dark: rgb(35 35 35 / .83);
+    --shine-hover: rgb(255 255 255 / .27);
+    --shine-down: rgb(255 255 255 / .46);
+    --shine-on: rgb(255 255 255 / .58);
+  }
+  html[data-theme="dark"] :is(.flow-select,.flow-exam,.flow-sheet):not(.print-a4) {
+    --surface-page: rgb(26 26 26 / .91);
+    --surface-rail: rgb(26 26 26 / .76);
+    --surface-button: rgb(36 36 36 / .87);
+    --surface-float: rgb(36 36 36 / .93);
+    --surface-pop: rgb(26 26 26 / .97);
+    --shine-hover: #ffffff18;
+    --shine-down: #ffffff31;
+    --shine-on: #ffffff25;
+  }
+  .flow-select #paper, .flow-exam:not(.print-a4) .paper, .flow-sheet:not(.print-a4) .stage {
+    background: var(--surface-page);
+  }
+  /* 底板在词栏自身的层叠上下文内。纸页 z-index 为 2，词栏为 1。 */
+  .flow-select #rail::before, .flow-select .rail-glass {
+    content: "";
+    position: absolute;
+    inset: 0 -12px 0 calc(-1 * var(--rail-gap) - 2 * var(--frame-radius));
+    pointer-events: none;
+    z-index: -1;
+    border-radius: 0 var(--frame-radius) var(--frame-radius) 0;
+  }
+  .flow-select #rail::before {
+    left: calc(-1 * (var(--frame-width) + var(--rail-gap)));
+    border-radius: var(--frame-radius);
+    background: var(--surface-rail);
+    box-shadow: 0 3px 9px #0000000a, 0 14px 36px #00000014;
+  }
+  /* 第二层只在文稿下渐入，避免叠层直边透过白纸。 */
+  .flow-select .rail-glass {
+    --veil: rgb(255 255 255 / .43);
+    --direction: to right;
+    background: linear-gradient(var(--direction), transparent, var(--veil) var(--frame-radius));
+  }
+  html[data-theme="dark"] .flow-select .rail-glass { --veil: rgb(26 26 26 / .38); }
+  .flow-select .rail-glass.cutout {
+    mask-image: linear-gradient(black,black), linear-gradient(black,black);
+    mask-size: 100% 100%, var(--cut-size);
+    mask-position: 0 0, var(--cut-pos);
+    mask-repeat: no-repeat;
+    mask-composite: exclude;
+  }
+  .flow-select #rail li[data-kind] {
+    padding-inline: 10px;
+    --outline: #999;
+  }
+  .flow-select #rail li[data-kind].on {
+    background-color: transparent;
+    box-shadow: inset 0 0 0 1.5px var(--outline);
+  }
+  .flow-select #rail li[data-pc=n] { --outline: var(--c-n); }
+  .flow-select #rail li[data-pc=v] { --outline: var(--c-v); }
+  .flow-select #rail li[data-pc=adj] { --outline: var(--c-adj); }
+  .flow-select #rail li[data-pc=adv] { --outline: var(--c-adv); }
+  .flow-select #rail li[data-pc=pron] { --outline: var(--c-pron); }
+  .flow-select .rail-bar { padding-left: 10px; }
+  .flow-select #rail :is(#aa,#rail-mini) {
+    background: transparent;
+    border-color: transparent;
+    color: var(--ink-soft);
+    box-shadow: none;
+  }
+  .flow-select #rail :is(#aa,#rail-mini),
+  .flow-select #rail li[data-kind],
+  .flow-exam :is(.row,.tools button,.directions button),
+  .flow-sheet .act-seg button,
+  .flow-select .acts button, .hist-item, .hist-set-row {
+    transition: background-color 155ms ease;
+  }
+  .flow-select #rail :is(#aa,#rail-mini):hover,
+  .flow-select #rail li[data-kind]:not(.on):hover,
+  .flow-select .list .acts :is(.x,.redo):hover,
+  .flow-select .rw:enabled:hover,
+  .flow-exam .row:not(.marking,.editing):hover,
+  :is(.flow-select,.flow-exam,.flow-sheet) :is(.tools button,.directions button,.act-seg button,.act-mini,.hist-item,.hist-set-row,.ghost,.hist-ghost):hover {
+    background-color: var(--shine-hover);
+  }
+  .flow-select #rail :is(#aa[aria-expanded=true],#rail-mini[aria-pressed=true]),
+  .flow-exam :is(.tools,.directions) button[aria-pressed=true],
+  .history .hist-item.on { background-color: var(--shine-on); }
+  .flow-select #rail :is(#aa,#rail-mini,li[data-kind]):active,
+  :is(.flow-select,.flow-exam,.flow-sheet) :is(.tools button,.directions button,.act-mini,.hist-item,.hist-set-row,.ghost,.hist-ghost):active {
+    background-color: var(--shine-down);
+  }
+  .flow-select #rail :is(#aa,#rail-mini):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+  /* 保留原有控件的宽度和位置动画，不对文字或图标做整体透明处理。 */
+  body:is(.flow-select,.flow-exam,.flow-sheet):not(.print-a4)
+  :is(.dock-shell,.act-pill,.token-meter .token-face,.pagenav-link,.hist-toggle) {
+    background-color: var(--surface-float);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  body:is(.flow-select,.flow-exam,.flow-sheet):not(.print-a4)
+  :is(.dock-shell,.act-pill,.token-meter .token-face,.pagenav-link,.hist-toggle):hover {
+    background-color: color-mix(in srgb, var(--surface-float), white 26%);
+  }
+  body:is(.flow-select,.flow-exam,.flow-sheet):not(.print-a4)
+  :is(.dock-shell,.act-pill,.token-meter .token-face,.pagenav-link,.hist-toggle):is(:active,[aria-expanded=true]) {
+    background-color: color-mix(in srgb, var(--surface-float), white 44%);
+  }
+  body:is(.flow-select,.flow-exam,.flow-sheet):not(.print-a4)
+  :is(.dock-cta,.act-primary,.act-wide-primary,.act-seg button.on,.pagenav-link[aria-current=page],.history-open .hist-toggle,.primary,.hist-primary) {
+    background-color: var(--surface-dark);
+    color: #fff;
+    border-color: transparent;
+  }
+  body:is(.flow-select,.flow-exam,.flow-sheet):not(.print-a4)
+  :is(.dock-cta,.act-primary,.act-wide-primary,.act-seg button.on,.pagenav-link[aria-current=page],.history-open .hist-toggle,.primary,.hist-primary):hover {
+    background-color: rgb(55 55 55 / .83);
+  }
+  body:is(.flow-select,.flow-exam,.flow-sheet):not(.print-a4)
+  :is(.dock-cta,.act-primary,.act-wide-primary,.act-seg button.on,.pagenav-link[aria-current=page],.history-open .hist-toggle,.primary,.hist-primary):active {
+    background-color: rgb(74 74 74 / .86);
+  }
+  :is(.flow-select,.flow-exam,.flow-sheet):not(.print-a4)
+  :is(.act-pop,.token-breakdown,.reading-size,.history,dialog:not(.settings-frame,#frequency)) {
+    background: var(--surface-pop);
+  }
+  .flow-select #frequency { background-color: rgb(220 220 220 / .93); }
+  .flow-select .freq-track { background-color: var(--surface-pop); }
+  .flow-select #frequency .freq-actions button, .flow-exam #scale-host button, .flow-select .reading-size button {
+    background-color: var(--surface-button);
+    transition: background-color 150ms ease;
+  }
+  .flow-select #frequency .freq-actions button:hover, .flow-exam #scale-host button:hover, .flow-select .reading-size button:hover {
+    background-color: color-mix(in srgb, var(--surface-button), white 27%);
+  }
+  .flow-select #dlg textarea, .flow-sheet:not(.print-a4) .paper-fields input:not([type=file]),
+  .token-breakdown button, .cost-log button {
+    background-color: var(--surface-button);
+  }
+  .flow-select #dlg .primary { background-color: var(--surface-dark); }
+  .flow-select #dlg .primary:hover { background-color: rgb(55 55 55 / .83); }
+  .flow-select #dlg .primary:active { background-color: rgb(74 74 74 / .86); }
+  .flow-select .dock-shell:not(.dock-btn), .flow-select .reading-size button,
+  .token-breakdown button, .cost-log button, .act-mini, .act-seg button, .act-wide-primary {
+    transition: background-color .16s ease;
+  }
+  .token-breakdown button:hover,.cost-log button:hover { background-color: var(--shine-on); }
+  .hist-new-dlg::backdrop { backdrop-filter: none; }
+  body.print-a4 .edge-light { display: none; }
+}
+@media screen and (width <= 1120px) {
+  .flow-select .stage { background: transparent; }
+  .flow-select #rail::before {
+    inset: calc(100% - var(--frame-height)) -16px 0;
+    border-radius: var(--paper-radius-compact);
+  }
+  .flow-select .rail-glass {
+    --direction: to bottom;
+    inset: calc(-2 * var(--paper-radius-compact)) -16px 0;
+    border-radius: 0 0 var(--paper-radius-compact) var(--paper-radius-compact);
+  }
+}
+@media screen and (560px <= width <= 1120px) and (height < 540px),
+       screen and (904px <= width <= 1120px) and (height < 680px) {
+  .flow-select #rail::before, .flow-select .rail-glass { top: 0; left: 0; border-radius: 0; }
+  .flow-select .rail-glass { background: var(--veil); }
+}
+@media screen and (prefers-reduced-motion: reduce) {
+  .flow-select #rail :is(#aa,#rail-mini,li[data-kind]), .flow-exam :is(.row,.tools button,.directions button),
+  .flow-sheet .act-seg button,.flow-select .acts button,.hist-item,.hist-set-row { transition: none; }
+}
+
+@media screen {
+  #dock #level-rail { width:100%; height:100%; }
+  #dock .dock-icon { flex:none; }
+  :is(#dock,#exam-dock,#sheet-dock) .token-face strong { font-size:11px; max-width:calc(100% - 2px); }
+  :is(#dock,#exam-dock,#sheet-dock) .token-face strong[data-long] { font-size:9px; }
+  html:not([data-theme=dark]) :is(.flow-select,.flow-exam,.flow-sheet):not(.print-a4) {
+    --ink:#202020; --ink-soft:#484848; --paper:#fff; --cream:#fff;
+    --solid:#272727; --on-solid:#fff; --rail-surface:#fff;
+  }
+  html:not([data-theme=dark]) :is(.flow-select,.flow-exam,.flow-sheet):not(.print-a4)
+  :is(.dock-shell,.hist-toggle,.act-pill,.token-face,.pagenav-link,.dock-face,.act-mini,.ghost,.hist-ghost) {
+    color:#282828;
+  }
+  html:not([data-theme=dark]) :is(.flow-select,.flow-exam,.flow-sheet):not(.print-a4)
+  :is(.dock-cta,.act-primary,.pagenav-link[aria-current=page],.history-open .hist-toggle) {
+    color:#fff;
+  }
+  .flow-select .dock-badge { top:-3px; right:-3px; }
+  html:not([data-theme=dark]) .flow-select .sense-pending { background:#7772; color:#505050; }
+  html:not([data-theme=dark]) .flow-exam .directions { background:#8882; }
+  html:not([data-theme=dark]) .flow-select #rail { --muted:#505050; }
+  :is(.flow-select,.flow-exam,.flow-sheet) .token-meter strong { letter-spacing:-.025em; }
+}
+/* 竖排时长弹层以视口为参照，避免随居中的工具栏越过上边界。 */
+@media screen {
+  :is(#exam-dock,#sheet-dock) .act-pop,
+  :is(#dock,#exam-dock,#sheet-dock) .token-breakdown {
+    position: fixed;
+    inset: 50% calc(var(--corner-x) + var(--dock-size) + 10px + env(safe-area-inset-right,0px)) auto auto;
+    translate: 0 -50%;
+    transform-origin: center right;
+  }
+}
+@media screen {
+  .token-ai[hidden] { display:none; }
+  #pagenav .pagenav-steps a[aria-current=page] {
+    background:transparent;
+    box-shadow:none;
+  }
+  .pagenav-steps::after {
+    content:"";
+    position:absolute;
+    top:0;
+    left:0;
+    width:var(--dock-size);
+    height:var(--dock-size);
+    border-radius:50%;
+    background:var(--surface-dark);
+    box-shadow:0 2px 7px #0002;
+    pointer-events:none;
+    z-index:-1;
+    --distance:calc(var(--step) * (var(--dock-size) + var(--corner-gap)));
+    transform:translate(calc(var(--step-x,0) * var(--distance)),calc(var(--step-y,1) * var(--distance)));
+  }
+}
+@media screen and (prefers-reduced-motion:no-preference) {
+  .pagenav-steps::after { transition:transform 170ms ease-out; }
+}
+/* 顶部导航、底部工具栏和消息提示分开占位。 */
+@media screen and (width < 904px), screen and (orientation:portrait),
+       screen and (904px <= width <= 1120px) and (height >= 680px),
+       screen and (height < 284px) {
+  :is(.flow-select,.flow-exam,.flow-sheet):not(.print-a4) {
+    --corner-direction: row;
+    --step-x: 1;
+    --step-y: 0;
+    --corner-x: 12px;
+    --corner-y: 8px;
+    --frame-top: calc(var(--corner-y) + var(--dock-size) + 8px + env(safe-area-inset-top, 0px));
+    --frame-height: calc(100dvh - var(--frame-top) - var(--corner-y) - var(--dock-size) - 8px - env(safe-area-inset-bottom, 0px));
+  }
+  #pagenav {
+    inset-inline: env(safe-area-inset-left,0px) env(safe-area-inset-right,0px);
+    width: max-content;
+    margin: 0 auto;
+  }
+  #pagenav { top:calc(var(--corner-y) + env(safe-area-inset-top,0px)); bottom:auto; }
+  :is(.flow-select,.flow-exam,.flow-sheet):not(.print-a4) > .folio-notice {
+    top:calc(var(--frame-top) - 2px);
+    padding:1px 5px 1px 12px;
+  }
+  :is(#exam-dock,#sheet-dock) .act-slot { position:static; }
+  :is(#exam-dock,#sheet-dock) .act-pop,
+  :is(#dock,#exam-dock,#sheet-dock) .token-breakdown {
+    top:auto;
+    left:50%;
+    right:auto;
+    translate:-50% 0;
+    transform-origin: bottom center;
+    bottom:calc(var(--corner-y) + var(--dock-size) + 10px + env(safe-area-inset-bottom,0px));
+    max-width:calc(100vw - 24px);
+    max-height:calc(100dvh - 86px - env(safe-area-inset-bottom,0px));
+    animation-name:tokenPop;
+  }
+  :is(#dock,#exam-dock,#sheet-dock) > .token-meter.open::after {
+    inset:auto 0 100%; width:auto; height:12px;
+  }
+  #dock .dock-btn, #exam-dock #gen { width:var(--dock-size); }
+  #dock .dock-label, #exam-dock #gen .act-label { display:none; }
+  #dock .basket-body {
+    inset:auto auto calc(100% + 8px) calc(-1 * var(--dock-size) - var(--corner-gap));
+  }
+  #dock .dock-item[data-dock=basket].open::before {
+    inset:auto 0 100%; width:auto; height:8px;
+  }
+}
+.word-filter,.word-filter span,.vocab-dialog section>div,.vocab-dialog footer {display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.word-filter {margin:10px 0;font:13px var(--sans)}
+.word-filter :is(input,button,select),.vocab-dialog :is(input,button),#print-color,.manage-word {font:inherit;padding:5px 8px;border:1px solid var(--hair);background:var(--surface-button);border-radius:10px;color:inherit;min-width:0;max-width:100%}
+.word-filter input {width:9em}
+.word-filter button[aria-pressed=true] {background:var(--ink);color:var(--paper)}
+.vocab-dialog {color:var(--ink);background:var(--surface-pop);width:min(92vw,530px);max-height:84dvh;border:0;border-radius:22px;padding:24px;box-shadow:0 18px 66px #22190029}
+.vocab-dialog section {padding:10px 0;border-top:1px solid var(--hair)}
+.vocab-dialog section>div {margin:6px 0}
+.vocab-dialog section>div input {flex:1}
+.vocab-dialog footer {justify-content:flex-end}
+.vocab-dialog button,.word-filter button,.manage-word {cursor:pointer}
+.manage-word {font-size:11px;color:var(--muted)}
+@media print {.word-filter,.vocab-dialog,.manage-word{display:none!important}}
+.token-meter .balance-modes{display:flex;gap:5px}
+.token-meter .balance-modes button[aria-pressed=true]{box-shadow:inset 0 1px 4px #2223;background:var(--shine-on)}
+.token-meter .balance{white-space:pre-line;max-height:min(24vh,190px);overflow:auto;font-size:12px;line-height:1.65;margin:0}

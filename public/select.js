@@ -1,25 +1,198 @@
-// 选词台：左侧纸面文章 + 右侧 Words / Phrases / Sentences 三栏。
-// 单击选词、拖选成短语或整句；左侧高亮与右侧清单双向对应。
+import {advanceSpring} from './spring.js';
+import {mountSourceEditor} from './source-editor.js';
+import {senseGroups,collect,pushVersion,moveVersion} from './vocabulary.js';
+import {approval,prepareExam} from './approval.js';
+import {commonLines} from '../src/context-sense.js';
+import {normalizePos,colorGroup as pcOf,activeGi,positionOf,rememberSense,switchOccurrence} from '../src/word-pos.js';
+import {popover} from './toolbar.js';
+import { preparePhrase, phraseSnapshot, resolvePhrases, phrasePending } from '/src/phrase-context.js';
+import { classifySelection, recommendPhrase, selectedPhrase, restoreSelection, gapPhrase, restoreGap } from '/src/gap-phrase.js';
+import { promote } from '../src/context-sense.js';
+import { createReview } from './context-review.js';
+import { notify, dismissNotice } from './notice.js';
 import { tokenizeDocument, POS_LABEL } from '/src/tokenizer.js';
 import { createDict, EXAMS } from '/src/dict.js';
 import { buildFreqLevels } from '/src/freq-level.js';
 import { registerFreqSource, freqSource, freqSourceList, gaokaoSource, generalSource } from './freq-sources.js';
 import { segmentMarks, GRAMMAR_CATS, normalizeGrammar } from '/src/ai.js';
-import { callAi, isByok, onAiUsage } from './ai-config.js';
+import { mountTokenMeter, newUsageId } from './token-meter.js';
+import { callAi, isByok } from './ai-config.js';
 import { mountDock, morphTrack } from './dock.js';
-import { getHistory, saveHistory, deriveTitle } from './local-history.js';
+import { getHistory, saveVersionedEntry, saveHistory, deriveTitle } from './local-history.js';
 import { mountHistoryDrawer } from './history-drawer.js';
 import { mountPageNav } from './pagenav.js';
-import { DEMO_TEXT } from './demo-data.js'; // 只给 ?showcase=1 的截图/回归用
-import { $, esc, readJSON, writeJSON } from './lib/store.js';
+import { DEMO_TEXT, greetingText, storyText, sampleArticle } from './demo-data.js';
+import { esc, readJSON, writeJSON } from './lib/store.js';
 import { visit, renderSteps, saveSelectDraft, loadSelectDraft, clearSelectDraft } from './flow.js';
+import {mountReadingSize} from './reading.js';
+import {selectionKey} from './flow.js';
+import {updateLight} from './ambient.js';
+
+export function mount(view) {
+const $ = view.get;
+// 选词台：左侧纸面文章 + 右侧 Words / Phrases / Sentences 三栏。
+// 单击选词、拖选成短语或整句；左侧高亮与右侧清单双向对应。
 
 const docEl = $('doc');
 const scrollEl = $('scroll');
 const railEl = document.getElementById('rail');
 const railScrollEl = document.getElementById('rail-scroll');
 
+// Only committed detents change layout. Pointer motion never measures text.
+function mountDivider(){
+  const stage=$('stage'), grip=$('reading-divider'), paper=$('paper');
+  const reduced=matchMedia('(prefers-reduced-motion: reduce)');
+  const columns={key:'folio:reading-width:v1',stops:[44,56,68,78],initial:68};
+  const rows={key:'folio:reading-height:v1',stops:[40,52,64,76],initial:52};
+  for(const config of [columns,rows]){
+    const saved=readJSON(localStorage,config.key);
+    config.preferred=Number.isFinite(saved)?saved:config.initial;
+  }
+  let mode,stops,current,span,drag,timer,motion;
+  const nearest=value=>stops.reduce((a,b)=>Math.abs(value-b)<Math.abs(value-a)?b:a);
+  const coordinate=e=>mode===rows?e.clientY:e.clientX;
+  function finish(){
+    if(!motion)return;
+    const {layer,animations}=motion;
+    motion=null;
+    animations.forEach(a=>a.cancel());
+    layer.remove();
+  }
+  // Stretch only a temporary paper backing. A transform on the text itself
+  // would invalidate the Range rectangles used for word highlights.
+  function spring(before){
+    const vertical=mode===rows;
+    const after=paper.getBoundingClientRect();
+    const delta=vertical?before.height-after.height:before.width-after.width;
+    if(Math.abs(delta)<.5)return;
+    const layer=document.createElement('div');
+    layer.className='divider-paper';
+    layer.setAttribute('aria-hidden','true');
+    const style=getComputedStyle(paper);
+    Object.assign(layer.style,{width:after.width+'px',height:after.height+'px',
+      background:style.backgroundColor,borderRadius:style.borderRadius,boxShadow:style.boxShadow});
+    stage.insertBefore(layer,paper);
+    const easing=getComputedStyle(stage).getPropertyValue('--spring-panel').trim();
+    const options={duration:420,easing};
+    const shift=vertical?'0 '+delta+'px':delta+'px 0';
+    const start=vertical?'1 '+before.height/after.height:before.width/after.width+' 1';
+    const flat={backgroundColor:'transparent',boxShadow:'none'};
+    const animations=[
+      layer.animate([{scale:start},{scale:'1 1'}],options),
+      paper.animate([flat,flat],{...options,fill:'both'}),
+      grip.animate([{translate:shift},{translate:'0 0'}],options),
+    ];
+    for(const el of [scrollEl,railScrollEl,railEl.querySelector('.rail-bar')]){
+      if(!el || el.hidden)continue;
+      const first=el===scrollEl?{opacity:.42}:{opacity:.36,translate:shift};
+      animations.push(el.animate([first,{opacity:1,translate:'0 0'}],options));
+    }
+    motion={layer,animations};
+    animations[0].onfinish=()=>{if(motion?.layer===layer)finish()};
+  }
+  function apply(next,animate=true){
+    if(next===current)return;
+    const before=animate && !reduced.matches && !view.entry && (motion?.layer||paper).getBoundingClientRect();
+    finish();
+    current=next;
+    stage.style.setProperty(mode===rows?'--reading-height':'--reading-share',mode===rows?next+'%':next/100);
+    grip.setAttribute('aria-valuenow',next);
+    grip.setAttribute('aria-valuetext','原文 '+next+'%');
+    if(before)spring(before);
+  }
+  function save(next){
+    mode.preferred=next;
+    writeJSON(localStorage,mode.key,next);
+    apply(nearest(next));
+  }
+  function stop(){
+    clearTimeout(timer);
+    const id=drag?.id;
+    drag=null;
+    if(id!=null && grip.hasPointerCapture(id))grip.releasePointerCapture(id);
+    stage.classList.remove('is-resizing');
+    delete grip.dataset.ratio;
+  }
+  function resize(){
+    if(!view.active || !stage.clientWidth)return;
+    stop();
+    finish();
+    const stacked=getComputedStyle(stage).display==='flex';
+    mode=stacked?rows:columns;
+    stage.toggleAttribute('data-stacked',stacked);
+    span=stacked?stage.clientHeight:stage.clientWidth-grip.offsetWidth-12;
+    // Preserve useful space for both panes, including a visible list header.
+    const minimum=stacked?Math.min(160,span*.36):Math.min(250,span*.46);
+    const remaining=stacked?Math.min(216,span*.46):Math.min(220,span*.46);
+    stops=mode.stops.filter(n=>span*n/100>=minimum && span*(100-n)/100>=remaining);
+    if(stops.length<2)stops=[46,54];
+    grip.setAttribute('aria-orientation',stacked?'horizontal':'vertical');
+    grip.setAttribute('aria-label',stacked?'调整原文高度':'调整原文宽度');
+    grip.title=stacked?'上下拖动分档，双击恢复默认':'左右拖动分档，双击恢复默认';
+    grip.setAttribute('aria-valuemin',stops[0]);
+    grip.setAttribute('aria-valuemax',stops.at(-1));
+    current=null;
+    apply(nearest(mode.preferred),false);
+  }
+  function follow(e){
+    const value=drag.start+100*(coordinate(e)-drag.origin)/span;
+    const next=nearest(value);
+    // A small dead band prevents jitter around a midpoint.
+    if(next===drag.next || Math.abs(value-drag.next)-Math.abs(value-next)<1.6)return;
+    drag.next=next;
+    grip.dataset.ratio=next+'%';
+    clearTimeout(timer);
+    timer=setTimeout(()=>{if(drag && view.active)apply(next)},85);
+  }
+  grip.addEventListener('pointerdown',e=>{
+    if(e.button || !e.isPrimary || drag || !mode)return;
+    e.preventDefault();
+    grip.setPointerCapture(e.pointerId);
+    stage.classList.add('is-resizing');
+    grip.dataset.ratio=current+'%';
+    drag={id:e.pointerId,origin:coordinate(e),start:current,next:current};
+  });
+  grip.addEventListener('pointermove',e=>{if(drag?.id===e.pointerId)follow(e)});
+  grip.addEventListener('pointerup',e=>{
+    if(drag?.id!==e.pointerId)return;
+    follow(e);
+    const {start,next}=drag;
+    stop();
+    if(start!==next)save(next);
+    else apply(start);
+  });
+  function cancel(){
+    if(!drag)return;
+    const {start}=drag;
+    stop();
+    apply(start,false);
+  }
+  grip.addEventListener('pointercancel',cancel);
+  grip.addEventListener('lostpointercapture',cancel);
+  view.listen(window,'blur',cancel);
+  grip.addEventListener('dblclick',()=>save(mode.initial));
+  grip.addEventListener('keydown',e=>{
+    if(!mode || drag)return;
+    const i=stops.indexOf(current);
+    const prev=stops[Math.max(0,i-1)],next=stops[Math.min(stops.length-1,i+1)];
+    const keys=mode===rows?{ArrowUp:prev,ArrowDown:next}:{ArrowLeft:prev,ArrowRight:next};
+    const value={...keys,Home:stops[0],End:stops.at(-1),Enter:mode.initial}[e.key];
+    if(!Number.isFinite(value))return;
+    e.preventDefault();
+    save(value);
+  });
+  const observer=new ResizeObserver(resize);
+  observer.observe(stage);
+  view.signal.addEventListener('abort',()=>{observer.disconnect();stop();finish()},{once:true});
+  view.listen(window,'folio-view',resize);
+  view.listen(reduced,'change',finish);
+  resize();
+  return ()=>{cancel();finish()};
+}
+const stopDivider=mountDivider();
+
 let dict = null;
+let review, reviewOnline = false;
 // 相近词表（WordNet 派生 + 同义 + 反义），key 是小写原形
 let REL = {};
 // 自建高考真题词频（2010–2024 阅读+完形），key 是小写原形；独立于 zipf 档位
@@ -44,8 +217,27 @@ function remember(kind, key) {
 }
 
 // ---- 右栏：全量渲染 + 缩略显示 ----
+// 详情展开可恢复，词性底色只跟随本次点击。
+let lightKey = '';
+function refreshLight() {
+  if (!view.active)return;
+  if (!state.words.has(lightKey)) lightKey = '';
+  updateLight(state.words, lightKey, state.auto.size > 0);
+}
+function mixLight() {
+  if (!lightKey) return;
+  lightKey = '';
+  refreshLight();
+}
+document.addEventListener('click', mixLight, true);
+document.addEventListener('wheel', mixLight, { capture: true, passive: true });
+document.addEventListener('touchmove', mixLight, { capture: true, passive: true });
+document.addEventListener('keydown', mixLight, true);
+view.listen(window,'pagehide', mixLight);
 function setFocus(kind, key) {
+  if (kind && following) setFollowing(false);
   state.focus = kind ? { kind, key: String(key || '') } : null;
+  if(kind!=='w')refreshLight();
 }
 function isFocused(kind, key) {
   return Boolean(state.focus && state.focus.kind === kind && state.focus.key === String(key || ''));
@@ -58,25 +250,40 @@ function firstGi(e) {
 }
 
 // 标题带占的高度：CSS 变量 --rail-head，JS 量出来才是真的
-function railHeadHeight() {
-  if (!railEl) return 64;
-  const v = parseFloat(getComputedStyle(railEl).getPropertyValue('--rail-head'));
-  return Number.isFinite(v) && v > 0 ? v : 64;
+// Native section headers follow their own scroll container.
+function railHead(){return railScrollEl.querySelector('.rail-sec.on h2')?.offsetHeight||0}
+// Clip only the scrolled part of each list. Sticky titles expose the paper underneath.
+const sections=[...railScrollEl.querySelectorAll('.rail-sec')];
+function clipTitles(){
+  if(!view.active)return;
+  const clips=sections.map(section=>{
+    if(!section.classList.contains('on'))return '';
+    const title=section.firstElementChild, list=title.nextElementSibling;
+    const overlap=title.getBoundingClientRect().bottom-list.getBoundingClientRect().top;
+    return overlap>0?'inset('+Math.ceil(overlap)+'px 0 0)':'';
+  });
+  sections.forEach((section,i)=>{
+    if(section.style.getPropertyValue('--title-clip')!==clips[i])section.style.setProperty('--title-clip',clips[i]);
+  });
 }
-
+view.listen(railScrollEl,'scroll',clipTitles,{passive:true});
+const titleObserver=new ResizeObserver(clipTitles);
+for(const section of sections)titleObserver.observe(section);
+view.signal.addEventListener('abort',()=>titleObserver.disconnect(),{once:true});
 // 把右栏滚到某一条，留出标题带的高度，别让卡片贴着上沿
 function railTo(kind, key, behavior = 'smooth') {
   if (!railEl || !railScrollEl) return;
-  const li = [...railScrollEl.querySelectorAll('li[data-kind]')]
-    .find((el) => el.dataset.kind === kind && el.dataset.key === String(key));
+  const li = railScrollEl.querySelector('li[data-kind="' + kind + '"][data-key="' + CSS.escape(String(key)) + '"]');
   if (!li) return;
   const top = li.getBoundingClientRect().top - railScrollEl.getBoundingClientRect().top +
-    railScrollEl.scrollTop - railHeadHeight() - 8;
+    railScrollEl.scrollTop-railHead();
+  if (kind === 'w') railScrollEl.style.setProperty('--word-top', Math.max(0, Math.ceil(top)) + 'px');
   railScrollEl.scrollTo({ top: Math.max(0, top), behavior });
 }
 
 let railMini = false;
 function setRailMini(on) {
+  stopRows();
   railMini = Boolean(on);
   if (railEl) railEl.classList.toggle('mini', railMini);
   const btn = $('rail-mini');
@@ -85,8 +292,11 @@ function setRailMini(on) {
     btn.title = railMini ? '正常显示' : '缩略显示';
     btn.setAttribute('aria-label', btn.title);
   }
-  // 换排版之后位置全变了，直接回顶部（正常⇄缩略都一样）
-  if (railScrollEl) railScrollEl.scrollTop = 0;
+  // 清除旧排版占位，调用方可用原首行重新定位。
+  if (railScrollEl) {
+    railScrollEl.style.removeProperty('--word-top');
+    railScrollEl.scrollTop = 0;
+  }
 }
 
 // 词性一律英文简写（纸面上就是 n./vt./adj.），与词库的 POS_ABBR 对齐
@@ -95,10 +305,6 @@ const POS_ABBR_UI = {
   conj: 'conj.', num: 'num.', aux: 'aux.', modal: 'modal.', rel: 'rel.', np: 'n.', '?': '',
 };
 const posZh = (p) => (dict && dict.posAbbr(p)) || POS_ABBR_UI[p] || '';
-
-// 词性 -> 配色组。配色只在 CSS 里定义，这里只负责归类。
-const PC_GROUP = { n: 'n', v: 'v', adj: 'adj', adv: 'adv', pron: 'pron', det: 'other', prep: 'other', conj: 'other', num: 'other', aux: 'other', modal: 'other', rel: 'other' };
-const pcOf = (p) => PC_GROUP[p] || 'x';
 
 // ---- AI 补位：词库没释义的词、需要语法标注的句子 ----
 // 只把「缺什么」发给 AI：有自带 Key 就浏览器直连服务商，否则走 /api/ai 云端。
@@ -119,11 +325,77 @@ const AI = {
 // ---- 重做 / 移除 ----
 // 重做＝把这一条打回重问：换更强的推理、不吃旧缓存（见 ai-config 的 retry）。
 // 两个按钮平时藏着，鼠标靠近这一条才露出来；触屏设备常驻半透明。
-const REDO_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.4-5.7"/><path d="M20 4.5V10h-5.5"/></svg>';
+const REDO_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true">' +
+  '<path d="M3.5 10a8.75 8.75 0 0 1 14.69-4.19L21 8.62M21 3.4v5.22h-5.22' +
+  'M20.5 14a8.75 8.75 0 0 1-14.69 4.19L3 15.38M3 20.6v-5.22h5.22"/></svg>';
+const entryFor=(kind,key)=>({w:state.words,p:state.phrases,s:state.sentences})[kind].get(key);
+const useKey=(kind,w)=>kind==='w'?String(activeGi(w)??'related'):'entry';
+function snapshotEntry(kind,w){
+  if(kind==='w'){
+    const value=senseOf(w);
+    return {knowledge:w.knowledge,curated:w.curated,items:value.items,pos:value.pos,abbr:value.abbr,source:value.source||'dictionary'};
+  }
+  if(kind==='p')return {zh:w.zh,source:w.contextSource};
+  return {zh:AI.tr.get(w.key)||'',grammar:AI.grammar.get(w.key),source:w.source};
+}
+function installVersion(kind,w,data){
+  if(kind==='w'){
+    AI.forced.delete(w.base);
+    if(data.knowledge){
+      w.knowledge=data.knowledge;w.curated=data.curated??true;
+      w.occurrenceSenses={};
+      for(const r of w.knowledge)for(const gi of r.occurrenceIds)w.occurrenceSenses[gi]={pos:r.pos,abbr:r.pos+'.',items:[r.definition],source:r.source};
+    }
+    w.contextSense={items:data.items,pos:data.pos,abbr:data.abbr,source:data.source||'manual'};w.pos=data.pos;delete w.restoredOn;
+    rememberSense(w,data);
+  }else if(kind==='p'){
+    Object.assign(w,{zh:data.zh,contextSource:data.source,ai:data.source==='ai',checked:true});
+  }else{
+    if (data.zh) { AI.tr.set(w.key,data.zh); AI.missT.delete(w.key); }
+    else AI.tr.delete(w.key);
+    if (data.grammar) { AI.grammar.set(w.key,data.grammar); AI.missS.delete(w.key); }
+    else AI.grammar.delete(w.key);
+    w.source=data.source;
+  }
+}
+function persistVersion(kind,w){
+  if(!draftHistId)return;
+  const data=snapshotEntry(kind,w);
+  const entry={...w,...data,contextSource:data.source,sentenceKey:w.key};
+  if(kind==='w'){
+    entry.knowledge=knowledgeFor(w,senseOf(w));
+    entry.gi=activeGi(w);
+  }
+  try{saveVersionedEntry(draftHistId,state.doc.text,kind,entry)}
+  catch{tip('项目版本未能写入本地历史，请检查存储空间')}
+}
+function recordVersion(kind,w,previous,next,source){
+  const id=useKey(kind,w);
+  const histories=w.versions??={};
+  histories[id]=pushVersion(histories[id],previous,next,source);
+  installVersion(kind,w,next);
+  if(kind==='w'){
+    const row=histories[id].versions.at(-1);
+    row.data.knowledge=structuredClone(knowledgeFor(w,senseOf(w)));
+    row.data.curated=!!w.curated;
+  }
+  persistVersion(kind,w);
+}
+function stepVersion(kind,key,step){
+  const w=entryFor(kind,key);
+  if(!w||w.redoing)return;
+  const data=moveVersion(w.versions?.[useKey(kind,w)],step);
+  if(!data)return;
+  installVersion(kind,w,data);
+  persistVersion(kind,w);
+  renderRail();saveDraftNow();
+}
 function acts(kind, key) {
   const k = esc(key);
-  return '<span class="acts">' +
-    '<button class="redo" type="button" data-kind="' + kind + '" data-key="' + k + '" title="重做这一条" aria-label="重做这一条">' + REDO_ICON + '</button>' +
+  const w=entryFor(kind,key), history=w?.versions?.[useKey(kind,w)];
+  const step=(d,label)=>'<button type="button" class="version" data-kind="'+kind+'" data-key="'+k+'" data-step="'+d+'" title="'+label+'" aria-label="'+label+'"'+(!w?.redoing&&history?.versions[history.cursor+d]?'':' disabled')+'><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>';
+  return '<span class="acts">'+step(-1,'回退释义')+step(1,'恢复释义')+
+    '<button class="redo" type="button" '+(w?.redoing?'disabled':'')+' data-kind="' + kind + '" data-key="' + k + '" title="重新生成" aria-label="重新生成">' + REDO_ICON + '</button>' +
     '<button class="x" type="button" data-kind="' + kind + '" data-key="' + k + '" title="移除" aria-label="移除">×</button>' +
     '</span>';
 }
@@ -147,11 +419,8 @@ function sig(band) {
     '<title>' + esc(title) + '</title><g fill="currentColor">' + rects + '</g></svg>';
 }
 
-// 本轮 AI 用量：面板里显示 token 与估算金额。
-// 云端按 2 元 / 8 元每百万估算；自带 Key 用服务商价，拿不到就明说「按服务商计费」。
-const usage = { tokens: 0, cost: 0, priced: true, calls: 0 };
-const PRICE_IN = 2;
-const PRICE_OUT = 8;
+let usageId, usage = { calls:0 };
+const useArticle = mountTokenMeter(data=>{ usage=data; renderAi(); }, { aiStatus: true });
 
 function renderAi() {
   const dot = $('ai-dot');
@@ -161,32 +430,46 @@ function renderAi() {
   if (!tok || !cost) return;
   if (AI.configured === null) { tok.textContent = '检查 AI 中…'; cost.textContent = ''; return; }
   if (!AI.configured) { tok.textContent = '未配置 AI'; cost.textContent = ''; return; }
-  if (!usage.calls) { tok.textContent = '本轮未用 AI'; cost.textContent = ''; return; }
-  tok.textContent = '本轮 ' + usage.tokens.toLocaleString('en-US') + ' tokens';
-  cost.textContent = usage.priced ? '≈ ¥' + usage.cost.toFixed(4) : '按服务商计费';
+  tok.textContent=reviewOnline?'AI 已连接':'AI 未登录';
+  cost.textContent='';
 }
 
-onAiUsage((d) => {
-  const u = d && d.usage;
-  if (!u) return;
-  const pt = Number(u.promptTokens || 0);
-  const ct = Number(u.completionTokens || 0);
-  usage.calls += 1;
-  usage.tokens += Number(u.totalTokens || pt + ct || 0);
-  const c = u.costYuan == null
-    ? (d.mode === 'byok' ? null : (pt * PRICE_IN + ct * PRICE_OUT) / 1e6)
-    : Number(u.costYuan);
-  if (c == null || !Number.isFinite(c)) usage.priced = false;
-  else usage.cost += c;
-  renderAi();
+// ---- 右下控件坞：档位/选词/修改/生成/用量五个方块，条 ↔ 环由同一个进度驱动 ----
+const basket=$('basket'), basketPanel=document.querySelector('.basket-body');
+basketPanel.id='basket-pop';
+basket.setAttribute('aria-controls',basketPanel.id);
+const dock = mountDock($('dock'),{
+  onOpen:()=>popover(basket,basketPanel,true,()=>dock.closeAll()),
+  onClose:()=>popover(basket,basketPanel,false),
 });
-
-// ---- 右下控件坞：五个方块，条 ↔ 环由同一个进度驱动 ----
-const dock = mountDock($('dock'));
 const levelRail = morphTrack($('level-rail'), { dots: 5, radius: 17, inset: 44, stroke: 6, selStroke: 3, tick: 4.5 });
-const aiRail = morphTrack($('ai-rail'), { dots: 11, radius: 15, inset: 26, stroke: 1.6, select: false, tick: 0, barY: 44 });
-dock.attachRail('level', levelRail);
-dock.attachRail('ai', aiRail);
+$('level-rail').setAttribute('viewBox', '0 0 56 56');
+
+const rangeRail=morphTrack($('freq-svg'),{dots:5,radius:17,inset:14,stroke:6,selStroke:3,tick:4.5});
+const frequency=$('frequency');
+function drawRange(lo,hi){
+  rangeRail.setRange(lo,hi);
+  $('level-label').textContent=lo<0?'未选择':lo===hi?'Level '+lo:'Level '+lo+' – '+hi;
+}
+function resizeRange(){if(frequency.open)rangeRail.draw($('level-hit').clientWidth,52,1)}
+const levelButton=$('level-face');
+levelButton.setAttribute('aria-controls','frequency');
+function setFrequency(open){
+  if(open)frequency.show();else frequency.close();
+  levelButton.setAttribute('aria-expanded',String(open));
+  popover(levelButton,frequency,open,()=>setFrequency(false));
+  if(open){resizeRange();syncSeg()}
+}
+levelButton.onclick=()=>setFrequency(!frequency.open);
+$('freq-close').onclick=()=>{setFrequency(false);levelButton.focus()};
+view.listen(window,'resize',resizeRange);
+$('level-hit').onkeydown=e=>{
+  if(!['ArrowRight','ArrowLeft'].includes(e.key))return;
+  e.preventDefault();
+  const [a,b]=bandRange()||[0,0];
+  const next=Math.max(0,Math.min(4,b+(e.key==='ArrowRight'?1:-1)));
+  applyAuto(new Set(e.shiftKey?BAND_ORDER.slice(Math.min(a,next),Math.max(a,next)+1):[BAND_ORDER[next]]));
+};
 
 // 同一条被问过几次：第一次没拿全会自动重做一轮，还没拿到就认了，不再反复烧 token
 const RETRY_MAX = 2;
@@ -205,8 +488,7 @@ function aiLoad() {
     if (!raw) return;
     const o = JSON.parse(raw);
     if (o && o.gloss) for (const [k, v] of Object.entries(o.gloss)) AI.gloss.set(k, v);
-    if (o && o.grammar) for (const [k, v] of Object.entries(o.grammar)) AI.grammar.set(k, v);
-    if (o && o.tr) for (const [k, v] of Object.entries(o.tr)) AI.tr.set(k, v);
+    // 句子下标仅在本篇有效，句法和译文从对应草稿恢复。
   } catch {
     /* 本地缓存坏了就当没有 */
   }
@@ -225,6 +507,8 @@ function aiSave() {
 
 async function aiStatus() {
   if (isByok()) {
+    reviewOnline = true;
+    review?.schedule();
     AI.configured = true;
     renderAi();
     queueAi();
@@ -234,18 +518,23 @@ async function aiStatus() {
     const r = await fetch('/api/ai/status');
     const j = await r.json();
     AI.configured = Boolean(j && j.configured);
+    reviewOnline = AI.configured && j.login !== false;
   } catch {
+    reviewOnline = false;
     AI.configured = false;
   }
-  if (AI.configured === false) tip('未配置 AI：去「AI 服务」加一个自己的 Key，或让管理员写 .env 用云端');
+
   // 首屏渲染常常早于这次探测：探测回来再补一遍，别让缺释义的项一直挂着
   if (AI.configured) queueAi();
+  if (reviewOnline) review?.schedule();
   renderAi();
 }
 
 
 // 这个词第一次出现所在的整句，给 AI 当语境（释义要按语境取，不能只按拼写）
 function contextOf(base) {
+  const gi = state.words.get(base)?.gi;
+  if (gi != null) return sentenceAt(gi)?.text || '';
   if (ctxCache.has(base)) return ctxCache.get(base);
   let out = '';
   for (const t of state.doc.tokens) {
@@ -258,37 +547,78 @@ function contextOf(base) {
   return out;
 }
 
-function contextOfPhrase(p) {
-  const first = p.gis && p.gis.length ? p.gis[0] : -1;
-  const s = first >= 0 ? sentenceAt(first) : null;
-  return s ? s.text : '';
+// 同一短语在文中不同位置的释义、操作和高亮各自独立。
+function phraseKey(p) {
+  return p.text.toLowerCase() + '@' + p.gis.join(',');
 }
 
+async function reviewPhrases(redo) {
+  const rows = redo ? [redo] : [...state.phrases.values()].filter(p =>
+    p.ctx && (reviewOnline || !p.zh) && p.contextSource !== 'manual' && p.contextSource !== 'ai' && !p.checked && !phrasePending(p));
+  if (!rows.length) return;
+  const doc = state.doc;
+  const job = resolvePhrases(rows, reviewOnline ? callAi : null, Boolean(redo));
+  if (reviewOnline) renderRail();
+  await job;
+  if (doc !== state.doc) return;
+  if (redo && redo.contextSource !== 'ai') tip('未能重新生成语境义，可在考查页手动确认');
+  if (reviewOnline || rows.some(p => p.zh)) {
+    renderRail();
+    queueDraftSave();
+  }
+}
+
+let leaving=false,railFrame=0,aiTimer;
+const sentenceJobs=new Set();
+function laterRail(){
+  if(!railFrame)railFrame=requestAnimationFrame(()=>{railFrame=0;renderRail()});
+}
+function sentenceJob(job){
+  sentenceJobs.add(job);
+  job.finally(()=>sentenceJobs.delete(job));
+}
 function queueAi() {
-  if (!state.doc || !AI.configured) return;
+  if (!state.doc || leaving) return;
+  reviewPhrases();
+  if (!reviewOnline) return;
   queueGlosses();
-  for (const s of state.sentences.values()) { queueGrammar(s); queueTranslate(s); }
+  for (const s of state.sentences.values()) {
+    if(s.redoing)continue;
+    if(!AI.grammar.has(s.key)&&!AI.pendingS.has(s.key)&&!AI.missS.has(s.key))sentenceJob(queueGrammar(s));
+    if(!AI.tr.has(s.key)&&!AI.pendingT.has(s.key)&&!AI.missT.has(s.key))sentenceJob(queueTranslate(s));
+  }
 }
 
-let glossTimer = 0;
+
 
 function queueGlosses() {
   const miss = [];
   for (const w of state.words.values()) {
+    // 正文词（含无词条的词）由语境复核统一处理，避免重复发送补词请求。
+    if (w.gis.length || w.contextSense) continue;
     if (dictGloss(w) || AI.gloss.has(w.base) || AI.pendingG.has(w.base) || AI.missG.has(w.base)) continue;
     miss.push({ w: w.base, ctx: contextOf(w.base) });
   }
-  // 短语在词库里基本查不到，同样交给 AI，key 用短语原文
-  for (const p of state.phrases.values()) {
-    const k = p.text.toLowerCase();
-    if (AI.gloss.has(k) || AI.pendingG.has(k) || AI.missG.has(k)) continue;
-    miss.push({ w: k, ctx: contextOfPhrase(p) });
-  }
   if (!miss.length) return;
-  const batch = miss.slice(0, 24);
-  for (const it of batch) AI.pendingG.add(it.w);
-  clearTimeout(glossTimer);
-  glossTimer = setTimeout(() => flushGloss(batch), 140);
+  const doc=state.doc;
+  for (const it of miss) AI.pendingG.add(it.w);
+  // 字典外的联想词分批并行补义。等待期间被移除的词无需再发送。
+  let next=0;
+  async function worker() {
+    while (doc===state.doc && next<miss.length) {
+      const batch=miss.slice(next,next+24).filter(it=>{
+        if (state.words.has(it.w)) return true;
+        AI.pendingG.delete(it.w);
+        return false;
+      });
+      next+=24;
+      if (batch.length) await flushGloss(batch);
+    }
+  }
+  setTimeout(()=>{
+    const slots=Math.min(6,Math.ceil(miss.length/24));
+    for(let i=0;i<slots;i++)worker();
+  },100);
 }
 
 // 一次没拿全的条目：自动带 retry 再问一轮（服务端换更强的模型），两轮还没拿到就认了，
@@ -304,39 +634,45 @@ function retryGlosses(missing, why) {
   }
   if (!again.length) return;
   renderRail();
-  setTimeout(() => flushGloss(again, why), 500);
+  const doc=state.doc;
+  setTimeout(() => {if(doc===state.doc)flushGloss(again, why)}, 500);
 }
 
 async function flushGloss(batch, why) {
-  const got = new Set();
+  const got = new Set(),doc=state.doc;
   try {
     const j = await callAi({ task: 'gloss', items: batch, retry: why || undefined });
+    if(doc!==state.doc)return;
     for (const it of j.items || []) {
       if (it && it.w && it.zh) { AI.gloss.set(it.w, { zh: it.zh, pos: it.pos || '' }); got.add(it.w); }
     }
     for (const it of batch) if (!got.has(it.w)) AI.missG.add(it.w);
     aiSave();
-    if (!why) retryGlosses(batch.filter((it) => !got.has(it.w)), 'miss');
   } catch (err) {
+    if(doc!==state.doc)return;
     console.warn('AI 补释义失败：', err);
     for (const it of batch) if (!got.has(it.w)) AI.missG.add(it.w);
     tip('AI 补释义失败，' + String(err.message || err));
-    if (!why) retryGlosses(batch.filter((it) => !got.has(it.w)), 'miss');
   } finally {
+    if(doc!==state.doc)return;
     for (const it of batch) AI.pendingG.delete(it.w);
-    renderRail();
+    // 先释放首轮占位，再登记补查，避免渲染时重复请求。
+    if (!why) retryGlosses(batch.filter(it=>!got.has(it.w) && state.words.has(it.w)), 'miss');
+    laterRail();
   }
 }
 
-// 单词、短语共用一条补释义的路：重做（👎）和自动补漏都走这里
+// 单词补释义：重做（👎）和自动补漏都走这里
 async function askGlossOne(key, ctx, why) {
+  const owner=state.words.get(key), gi=owner && activeGi(owner);
   AI.pendingG.add(key);
   renderRail();
   const got = new Set();
   try {
     const j = await callAi({ task: 'gloss', items: [{ w: key, ctx: ctx || '' }], retry: why || undefined });
+    if(!owner || owner!==state.words.get(key) || activeGi(owner)!==gi || !AI.forced.has(key))return false;
     for (const it of j.items || []) {
-      if (it && it.w && it.zh) { AI.gloss.set(it.w, { zh: it.zh, pos: it.pos || '' }); got.add(it.w); }
+      if (it?.w===key && it.zh) { AI.gloss.set(key, { zh: it.zh, pos: normalizePos(it.pos) }); got.add(key); }
     }
     if (!got.size) AI.missG.add(key);
     aiSave();
@@ -355,64 +691,50 @@ async function askGlossOne(key, ctx, why) {
 async function queueGrammar(s, why) {
   if (!s) return;
   if (AI.grammar.has(s.key) || AI.pendingS.has(s.key)) return;
-  if (!why && AI.missS.has(s.key)) return;
+  if (state.sentences.get(s.key)!==s || !why && AI.missS.has(s.key)) return;
   AI.pendingS.add(s.key);
-  setTimeout(renderRail, 0);
+  laterRail();
   try {
     const j = await callAi({ task: 'grammar', sentence: s.text, retry: why || undefined });
+    if (state.sentences.get(s.key)!==s)return;
     if (j.data) { AI.grammar.set(s.key, j.data); AI.missS.delete(s.key); }
     else if (!why && bumpTry('s:' + s.key) < RETRY_MAX) {
       // 没标注出来：隔一会儿带 retry 再问一次，别让这张卡停在「未能标注」
       AI.missS.add(s.key);
-      setTimeout(() => queueGrammar(s, 'miss'), 600);
+      setTimeout(() => {if(state.sentences.get(s.key)===s)sentenceJob(queueGrammar(s,'miss'))},600);
     } else AI.missS.add(s.key);
     aiSave();
   } catch (err) {
+    if(state.sentences.get(s.key)!==s)return;
     console.warn('AI 语法标注失败：', err);
     AI.missS.add(s.key);
     tip('AI 句法标注失败，' + String(err.message || err));
   } finally {
+    if(state.sentences.get(s.key)!==s)return;
     AI.pendingS.delete(s.key);
-    renderRail();
+    laterRail();
   }
 }
-
-// 句子被点 👎：丢掉这条标注，带 retry 重新分析
-async function retryGrammarOnce(s) {
-  AI.pendingS.add(s.key);
-  renderRail();
-  try {
-    const j = await callAi({ task: 'grammar', sentence: s.text, retry: 'bad' });
-    if (j.data) { AI.grammar.set(s.key, j.data); AI.missS.delete(s.key); }
-    else AI.missS.add(s.key);
-    aiSave();
-  } catch (err) {
-    console.warn('AI 重做标注失败：', err);
-    AI.missS.add(s.key);
-    tip('重做失败，' + String(err.message || err));
-  } finally {
-    AI.pendingS.delete(s.key);
-    renderRail();
-  }
-}
-
 
 async function queueTranslate(s) {
-  if (!s || !AI.configured) return;
+  if (!s || !reviewOnline) return;
   if (AI.tr.has(s.key) || AI.pendingT.has(s.key) || AI.missT.has(s.key)) return;
   AI.pendingT.add(s.key);
   try {
     const j = await callAi({ task: 'translate', sentences: [s.text] });
+    if(state.sentences.get(s.key)!==s)return;
     const it = (j.items || [])[0];
     if (it && it.zh) AI.tr.set(s.key, it.zh);
     else AI.missT.add(s.key);
     aiSave();
   } catch (err) {
+    if(state.sentences.get(s.key)!==s)return;
     console.warn('AI 译文失败：', err);
     AI.missT.add(s.key);
   } finally {
+    if(state.sentences.get(s.key)!==s)return;
     AI.pendingT.delete(s.key);
-    renderRail();
+    laterRail();
   }
 }
 
@@ -440,6 +762,17 @@ async function loadDict() {
 }
 
 // ---- 渲染正文：每个 token 一个 span，token 之间的空白照原文补回 ----
+function applySourceStyles() {
+  let end=0;
+  for(const p of state.doc.paragraphs) {
+    const el=docEl.children[p.index];
+    const extra=state.doc.text.slice(end,p.start).split('\n').length-3;
+    if(extra>0)el.style.setProperty('--extra-gap',extra+'em');
+    el.dataset.level=state.sourceStyles[p.index] || 0;
+    end=p.end;
+  }
+  geometry=null;
+}
 function renderDoc() {
   const d = state.doc;
   const out = [];
@@ -465,19 +798,20 @@ function renderDoc() {
     if (p.end > cursor) out.push(esc(d.text.slice(cursor, p.end)));
     out.push('</p>');
   }
+  geometry=null;
+  readingLines=[];
   docEl.innerHTML = out.join('');
-  requestAnimationFrame(() => {
-    scrollEl.classList.toggle('at-end', scrollEl.scrollHeight <= scrollEl.clientHeight + 2);
-  });
+  applySourceStyles();
+  tokenSpans = new Map([...docEl.querySelectorAll('[data-gi]')].map(el => [Number(el.dataset.gi), el]));
 }
 
-const spanOf = (gi) => docEl.querySelector('span[data-gi="' + gi + '"]');
+let tokenSpans = new Map();
+const occurrences=new Map();
+const spanOf = gi => tokenSpans.get(Number(gi));
 
 // 同一个词的全部出现位置（清单按原形归并，高亮同步所有出现处）
 function occurrencesOfBase(base) {
-  const gis = [];
-  for (const t of state.doc.tokens) if (t.kind === 'word' && t.base === base) gis.push(t.gi);
-  return gis;
+  return occurrences.get(base)||[];
 }
 
 function sentenceAt(gi) {
@@ -490,7 +824,7 @@ function sentenceAt(gi) {
   return { key: t.paragraph + ':' + t.sentence, text: s.text.trim(), gis: s.tokens.map((x) => x.gi) };
 }
 
-const CLS = ['hl-word', 'hl-sent'];
+
 
 // 三层高亮：句子框（最底）→ 短语色条（占下半）→ 单词色块（整块，或与短语重叠时只占上半）
 // 同一个词可能同时是「选中的单词」「短语的一部分」「整句覆盖」，三层各画各的，靠 DOM 顺序叠起来。
@@ -505,7 +839,7 @@ function paintBands() {
   if (!layer) return;
   layer.textContent = '';
   if (!state.phrases.size) return;
-  const docRect = docEl.getBoundingClientRect();
+
   // 入场动画只在「短语集合变了」的时候放一次；重排/缩放引起的重画不该让色条重新长一遍
   const sig = [...state.phrases.keys()].join('|');
   const animate = layer.dataset.sig !== sig;
@@ -513,14 +847,13 @@ function paintBands() {
   // 只占字高的下半截；同一短语内相邻词按中线拼接，拼缝处直角，所以整条是一条连续的色带
   const put = (gis, keepStart, keepEnd) => {
     for (const run of markRuns(gis)) {
-      // 朝着空隙的一端不外扩、直角收口：那个方向表示「还没完」，留给下一截去接
-      for (const s of markSlices(run, keepStart ? HL_PAD : 0, keepEnd ? HL_PAD : 0)) {
+      for (const s of markSlices(run)) {
         const d = document.createElement('div');
         d.className = 'band';
         if (!animate) d.style.animation = 'none';
-        d.style.left = (s.left - docRect.left).toFixed(2) + 'px';
+        d.style.left = (s.left).toFixed(2) + 'px';
         d.style.width = (s.right - s.left).toFixed(2) + 'px';
-        d.style.top = (s.top - docRect.top + s.height * HL_MID).toFixed(2) + 'px';
+        d.style.top = (s.top + s.height * HL_MID).toFixed(2) + 'px';
         d.style.height = (s.height * (1 - HL_MID)).toFixed(2) + 'px';
         const bl = s.first && keepStart ? HL_R : 0;
         const br = s.last && keepEnd ? HL_R : 0;
@@ -530,6 +863,10 @@ function paintBands() {
     }
   };
   for (const p of state.phrases.values()) {
+    if (p.segments) {
+      p.segments.forEach((part, i) => put(part, i === 0, i === p.segments.length - 1));
+      continue;
+    }
     const gis = p.gis.slice().sort((a, b) => a - b);
     const head = p.head || 0, tail = p.tail || 0;
     if (!head || !tail) { put(gis, true, true); continue; }
@@ -543,109 +880,95 @@ function paintBands() {
 // 每个 token 取字形框（不含 .tk 的 padding），连续选中的 token 连成 run；
 // run 内按行（top 差 < 4px）分段，段内相邻 token 以「前一个的右边缘 + 后一个的左边缘」的中线为界。
 // 这样拼缝两侧共享同一条边、同一上下边，不会互相压住，也不会留缝。
-function glyphRects(gi) {
-  const el = spanOf(gi);
-  if (!el) return [];
-  const rg = document.createRange();
-  rg.selectNodeContents(el);
-  return Array.from(rg.getClientRects()).filter((r) => r.width > 0.5 && r.height > 0.5);
+// 布局只随文字或排版变化。缓存文档相对坐标，滚动与勾选共用同一套边界。
+let geometry=null, readingLines=[];
+function measureLines(){
+  if(geometry || !(state.words.size || state.phrases.size || state.sentences.size))return;
+  geometry=new Map();
+  const origin=$('hl').getBoundingClientRect(),range=document.createRange(),lines=[];
+  readingLines=lines;
+  const lineHeight=parseFloat(getComputedStyle(docEl.querySelector('p')||docEl).lineHeight)||24;
+  for(const [gi,el] of tokenSpans){
+    range.selectNodeContents(el);
+    const parts=[];
+    geometry.set(gi,parts);
+    for(const r of range.getClientRects()){
+      if(r.width<.5 || r.height<.5)continue;
+      const mid=(r.top+r.bottom)/2-origin.top;
+      let line=lines.at(-1);
+      if(!line || Math.abs(line.mid-mid)>lineHeight*.45){
+        line={mid,h:0,items:[]};lines.push(line);
+      }
+      line.h=Math.max(line.h,Math.min(r.height,lineHeight-3));
+      const part={gi,left:r.left-origin.left,right:r.right-origin.left,line};
+      parts.push(part);line.items.push(part);
+    }
+  }
+  const same=(a,b)=>a && b && a.sentence===b.sentence && a.paragraph===b.paragraph;
+  lines.forEach((line,i)=>{
+    const {items,mid,h}=line;
+    line.top=lines[i-1]?(lines[i-1].mid+mid)/2:mid-lineHeight/2;
+    line.bottom=lines[i+1]?(lines[i+1].mid+mid)/2:mid+lineHeight/2;
+    items.forEach((r,j)=>{
+      const prev=items[j-1],next=items[j+1],tokens=state.doc.tokens;
+      const edge=(other,gap)=>{
+        if(!other)return HL_PAD;
+        if(same(tokens[r.gi],tokens[other.gi]))return gap/2;
+        return Math.max(0,Math.min(HL_PAD,(gap-4)/2));
+      };
+      const lGap=r.left-prev?.right,rGap=next?.left-r.right;
+      r.start=r.left-edge(prev,lGap);r.end=r.right+edge(next,rGap);
+      r.outerL=r.start-(prev?Math.max(0,Math.min(3,lGap/2-(r.left-r.start)-.5)):3);
+      r.outerR=r.end+(next?Math.max(0,Math.min(3,rGap/2-(r.end-r.right)-.5)):3);
+      r.top=mid-h/2;r.bottom=mid+h/2;
+    });
+  });
 }
+function glyphRects(gi){return geometry?.get(gi)||[]}
 
 function markRuns(gis) {
   const runs = [];
   let cur = null;
   for (const gi of gis.slice().sort((a, b) => a - b)) {
-    const rect = glyphRects(gi)[0];
-    if (!rect) continue;
+    const rects = glyphRects(gi);
+    if (!rects.length) continue;
     const last = cur && cur[cur.length - 1];
     if (!last || gi !== last.gi + 1) { cur = []; runs.push(cur); }
-    cur.push({ gi, rect });
+    for (const rect of rects) cur.push({ gi, rect });
   }
   return runs;
 }
 
-function markSlices(run, padStart = HL_PAD, padEnd = HL_PAD) {
-  const lines = [];
-  for (const it of run) {
-    const line = lines[lines.length - 1];
-    if (line && Math.abs(line.top - it.rect.top) < 4) {
-      line.items.push(it);
-      line.top = Math.min(line.top, it.rect.top);
-      line.bottom = Math.max(line.bottom, it.rect.bottom);
-    } else {
-      lines.push({ top: it.rect.top, bottom: it.rect.bottom, items: [it] });
-    }
-  }
-  const out = [];
-  for (const line of lines) {
-    line.items.sort((a, b) => a.rect.left - b.rect.left);
-    const height = line.bottom - line.top;
-    line.items.forEach((it, i) => {
-      const prev = line.items[i - 1];
-      const next = line.items[i + 1];
-      const first = i === 0;
-      const last = i === line.items.length - 1;
-      // 中线分界；run 的两端多让出 pad，保留原来 5px 内边距带来的呼吸感
-      const left = (prev ? (prev.rect.right + it.rect.left) / 2 : it.rect.left - padStart);
-      const right = (next ? (it.rect.right + next.rect.left) / 2 : it.rect.right + padEnd);
-      if (right - left < 1) return;
-      out.push({ gi: it.gi, left, right, top: line.top, height, first, last });
-    });
-  }
+function markSlices(run){
+  const out=[];
+  run.forEach(({rect:r,gi},i)=>{
+    const same=k=>{
+      const other=run[k]?.rect;
+      if(!other || other.line!==r.line)return false;
+      const a=state.doc.tokens[gi],b=state.doc.tokens[other.gi];
+      return a.paragraph===b.paragraph && a.sentence===b.sentence;
+    };
+    if(r.end>r.start)out.push({gi,left:r.start,right:r.end,top:r.top,height:r.bottom-r.top,
+      first:!same(i-1),last:!same(i+1)});
+  });
   return out;
 }
 
-// 整句每行的字形范围：同一行（top 差 < 4px）合并，换行处断开
-function lineRows(gis) {
-  const rows = [];
-  for (const gi of gis.slice().sort((a, b) => a - b)) {
-    for (const r of glyphRects(gi)) {
-      const last = rows[rows.length - 1];
-      if (last && Math.abs(last.top - r.top) < 4) {
-        last.left = Math.min(last.left, r.left);
-        last.right = Math.max(last.right, r.right);
-        last.top = Math.min(last.top, r.top);
-        last.bottom = Math.max(last.bottom, r.bottom);
-      } else {
-        rows.push({ left: r.left, right: r.right, top: r.top, bottom: r.bottom });
-      }
-    }
+const SENT_R=10;
+function sentenceLineRects(gis){
+  const rows=new Map();
+  for(const gi of gis)for(const r of glyphRects(gi)){
+    const row=rows.get(r.line)||{left:Infinity,right:-Infinity,top:r.line.top,bottom:r.line.bottom};
+    row.left=Math.min(row.left,r.outerL);row.right=Math.max(row.right,r.outerR);
+    rows.set(r.line,row);
   }
-  return rows;
-}
-
-// 句子框：整句的字形范围向外放 HL_PAD，垫在最底下，与单词、短语的边界都各留一点距离。
-// 一句话折行时不再是一行一个圆角块，而是把相邻两行拼成一整块：行与行严格相接（不留缝、不重叠），
-// 接缝处左边或右边的横坐标如果对得上（差 ≤ 2R），就把偏内的一行拉到偏外那一行，接缝走直线、不收圆角；
-// 差得多（> 2R）时才保留两个圆角——外行收正圆角、内行收负圆角，中间那段横边把两者连起来。
-const SENT_R = 10;
-
-// 整句在每一行占的范围：横向取 token 的字形框（跟单词高亮同一套），
-// 纵向取 token 的行盒（句号这类标点高度不同，用字形框会把一行拆成几段假行）。
-// 各行上下边因此完全一致，拼起来才严丝合缝。
-function sentenceLineRects(gis) {
-  const rows = [];
-  for (const gi of gis.slice().sort((a, b) => a - b)) {
-    const el = spanOf(gi);
-    const box = el && el.getBoundingClientRect();
-    if (!box) continue;
-    for (const r of glyphRects(gi)) {
-      const last = rows[rows.length - 1];
-      if (last && Math.abs(last.top - box.top) < 4) {
-        last.left = Math.min(last.left, r.left);
-        last.right = Math.max(last.right, r.right);
-      } else {
-        rows.push({ left: r.left, right: r.right, top: box.top, bottom: box.bottom });
-      }
-    }
-  }
-  return rows;
+  return [...rows.values()];
 }
 
 // 一行一行的矩形先对齐成一条：上边接下边，横向边界能对上的对齐
 function sentRows(gis) {
   const rows = sentenceLineRects(gis).map((r) => ({
-    l: r.left - HL_PAD, r: r.right + HL_PAD, t: r.top - HL_PAD, b: r.bottom + HL_PAD,
+    l:r.left, r:r.right, t:r.top, b:r.bottom,
   }));
   for (let i = 1; i < rows.length; i++) {
     const y = (rows[i - 1].b + rows[i].t) / 2;
@@ -742,7 +1065,6 @@ function paintSentence() {
   if (!layer) return;
   layer.textContent = '';
   if (!state.sentences.size) return;
-  const docRect = docEl.getBoundingClientRect();
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('class', 'sent-svg');
   svg.setAttribute('width', String(docEl.offsetWidth));
@@ -751,9 +1073,6 @@ function paintSentence() {
     const rows = sentRows(s.gis);
     if (!rows.length) continue;
     const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-    // sentRows 拿到的是视口坐标，SVG 的坐标原点在覆盖层左上角，所以整体平移回去
-    const layerRect = layer.getBoundingClientRect();
-    path.setAttribute('transform', 'translate(' + (-layerRect.left).toFixed(2) + ',' + (-layerRect.top).toFixed(2) + ')');
     const pts = sentPoints(rows);
     if (window.__FOLIO_DEBUG) window.__sentDump = { rows, pts };
     path.setAttribute('d', sentD(pts));
@@ -772,8 +1091,7 @@ function phraseCover() {
 function paintMarks() {
   const layer = document.getElementById('hl');
   if (!layer) return;
-  layer.textContent = '';
-  const docRect = docEl.getBoundingClientRect();
+  let index=0;
   const covered = phraseCover();
   // 把全部选中的词并起来再切 run：相邻两个词分属不同的词条时也要拼成一片，
   // 只在整片的头尾收圆角（否则每个词各自收圆角，交界处又会出现缺口）
@@ -784,12 +1102,16 @@ function paintMarks() {
       const tk = spanOf(s.gi);
       if (!tk) continue;
       const half = covered.has(s.gi);
-      const d = document.createElement('div');
-      d.className = 'hl-slice';
-      d.dataset.pc = tk.dataset.pc || 'x';
-      d.dataset.band = tk.dataset.band || 'base';
-      d.style.left = (s.left - docRect.left).toFixed(2) + 'px';
-      d.style.top = (s.top - docRect.top).toFixed(2) + 'px';
+      // 窗口重排时复用现有切片，避免重建长文全部 DOM。
+      let d=layer.children[index++];
+      if(!d){d=document.createElement('div');d.className='hl-slice';layer.appendChild(d)}
+      d.dataset.gi=s.gi;
+      const t=state.doc.tokens[s.gi], w=state.words.get(t.base);
+      const pc=pcOf(w ? positionOf(w,s.gi,t.pos) : t.pos),band=tk.dataset.band||'base';
+      if(d.dataset.pc!==pc)d.dataset.pc=pc;
+      if(d.dataset.band!==band)d.dataset.band=band;
+      d.style.left = (s.left).toFixed(2) + 'px';
+      d.style.top = (s.top).toFixed(2) + 'px';
       d.style.width = (s.right - s.left).toFixed(2) + 'px';
       d.style.height = (half ? s.height * HL_MID : s.height).toFixed(2) + 'px';
       const a = s.first ? HL_R : 0;
@@ -797,90 +1119,115 @@ function paintMarks() {
       // 与短语重叠时只画上半，底边是和短语接上的拼缝，不收圆角
       d.style.borderRadius = half
         ? a + 'px ' + b + 'px 0 0'
-        : a + 'px ' + b + 'px ' + b + 'px ' + a + 'px';
-      layer.appendChild(d);
+        : [a,b,covered.has(s.gi+1)?HL_R:b,covered.has(s.gi-1)?HL_R:a].map(r=>r+'px').join(' ');
     }
   }
+  while(layer.childElementCount>index)layer.lastChild.remove();
 }
 
 function paint() {
-  for (const el of docEl.querySelectorAll('.tk, .ws')) el.classList.remove.apply(el.classList, CLS);
-  const put = (gis, cls) => {
-    for (const gi of gis) {
-      const el = spanOf(gi);
-      if (el) el.classList.add(cls);
-    }
-  };
-  for (const s of state.sentences.values()) put(s.gis, 'hl-sent');
-  for (const w of state.words.values()) put(w.gis, 'hl-word');
+  if(!view.active){view.repaint=true;return}
+  measureLines();
   paintSentence();
   paintBands();
   paintMarks();
 }
 
 // 窗口缩放 / 字体就绪后字形位置会变，高亮切片与色条都要跟着重画
-function repaintMarks() {
-  paintSentence();
-  paintBands();
-  paintMarks();
+function repaintMarks(){
+  if(!view.active){view.repaint=true;return}
+  geometry=null;
+  paint();
+  docEl.parentElement.classList.remove('reflowing');
 }
-addEventListener('resize', () => requestAnimationFrame(repaintMarks));
-if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => repaintMarks());
-// 正文重排（字体、AI 补全把某行撑长/缩短、窗口变化）后字形位置会变，覆盖层必须跟着重画；
-// 只监听 #doc 的尺寸变化，避免 paint() 自己写 DOM 造成的循环。
-if (typeof ResizeObserver !== 'undefined') {
-  let roRaf = 0;
-  new ResizeObserver(() => {
-    if (roRaf) return;
-    roRaf = requestAnimationFrame(() => { roRaf = 0; repaintMarks(); });
+let paintFrame=0,reflowTimer=0;
+function scheduleRepaint(){
+  if(paintFrame)return;
+  paintFrame=requestAnimationFrame(()=>{paintFrame=0;repaintMarks()});
+}
+function layoutChanged(){
+  geometry=null;
+  if(tokenSpans.size<500){scheduleRepaint();return}
+  // 连续调整时不让旧坐标覆盖换行后的文字。
+  clearTimeout(reflowTimer);
+  docEl.parentElement.classList.add('reflowing');
+  reflowTimer=setTimeout(()=>{reflowTimer=0;scheduleRepaint()},72);
+}
+document.fonts?.addEventListener('loadingdone',scheduleRepaint);
+// An attachment after resize must not debounce the geometry just restored.
+let observedSize;
+if(typeof ResizeObserver!=='undefined'){
+  new ResizeObserver(([entry])=>{
+    if(!view.active)return;
+    const r=entry.contentRect;
+    if(observedSize && (r.width!==observedSize.width||r.height!==observedSize.height))layoutChanged();
+    observedSize=r;
   }).observe(docEl);
-}
+}else addEventListener('resize',layoutChanged);
 
-function toggleWord(base, gi, from, rel) {
+// 保留相对字号，换窗口尺寸后继续沿用原来的响应式基准。
+mountReadingSize(()=>{
+    // 二分定位当前第一行的词，字号改变后保持阅读位置。
+    const top = scrollEl.getBoundingClientRect().top;
+    let lo=0, hi=tokenSpans.size;
+    while (lo<hi) {
+      const mid = Math.floor((lo+hi)/2);
+      if (spanOf(mid).getBoundingClientRect().bottom<=top) lo=mid+1;
+      else hi=mid;
+    }
+    const anchor = scrollEl.scrollTop>0 && spanOf(lo);
+    const before = anchor && anchor.getBoundingClientRect().top;
+  return ()=>{
+    if (anchor) scrollEl.scrollTop += anchor.getBoundingClientRect().top-before;
+    scheduleRepaint();
+  };
+});
+function toggleWord(base, gi, from, rel, direct = false) {
   if (!base) return;
   const cur = state.words.get(base);
   const inText = occurrencesOfBase(base);
   let added = false;
   // 从右栏联想加进来的词本来不在正文里，点文中同名词时应该「升格」成正文词，而不是取消
-  if (cur && !cur.gis.length && inText.length) {
+  if (cur && (!cur.gis.length || cur.via) && gi != null && inText.length) {
     cur.gis = inText;
     cur.via = null; // 进了正文就是根，不再挂在联想父节点下
-    const t = state.doc.tokens[inText[0]];
+    AI.forced.delete(base);
+    cur.gi = gi;
+    delete cur.contextSense;
+    delete cur.restoredOn;
+    delete cur.previousGloss;
+    const t = state.doc.tokens[gi];
     if (t && t.pos !== '?') cur.pos = t.pos;
     remember('w', base);
     added = true;
+  } else if (cur && gi != null && gi !== (cur.gi ?? cur.gis[0])) {
+    // 同一原形在别处再次出现时切换语境，再点同一位置取消。
+    AI.forced.delete(base);
+    switchOccurrence(cur,gi,state.doc.tokens[gi].pos);
+    remember('w', base);
+    added = true;
   } else if (cur) {
+    AI.forced.delete(base);
     state.words.delete(base);
     forget('w', base);
     if (isFocused('w', base)) state.focus = null;
   } else {
     const t = gi == null ? null : state.doc.tokens[gi];
     const pos = (t && t.pos !== '?') ? t.pos : (dict ? dict.posOf(base) : null);
-    state.words.set(base, { base, pos, gis: inText, via: from ? { rel: rel || 'r', from } : null });
+    state.words.set(base, { base, pos, gi, gis: inText, via: from ? { rel: rel || 'r', from } : null });
     remember('w', base);
     added = true;
   }
+  lightKey = added && direct ? base : '';
   if (added) setFocus('w', base);
-  paint(); renderRail();
-  if (added) railTo('w', base);
-  queueDraftSave();
-}
-
-function togglePhrase(text, gis) {
-  const key = text.toLowerCase();
-  let added = false;
-  if (state.phrases.has(key)) {
-    state.phrases.delete(key);
-    forget('p', key);
-    if (isFocused('p', key)) state.focus = null;
-  } else {
-    state.phrases.set(key, { text, gis });
-    remember('p', key);
-    added = true;
+  paint();
+  renderRail(added && gi != null ? { kind: 'w', key: base, offset: 0 } : undefined);
+  // 上下分栏新增词条时原文区可能变矮，只在点击处被遮住时滚动必要的距离。
+  const token = added && gi != null && spanOf(gi);
+  if (token) {
+    const overflow = token.getBoundingClientRect().bottom - scrollEl.getBoundingClientRect().bottom;
+    if (overflow > 0) scrollEl.scrollTop += Math.ceil(overflow);
   }
-  if (added) setFocus('p', key);
-  paint(); renderRail();
-  if (added) railTo('p', key);
   queueDraftSave();
 }
 
@@ -889,13 +1236,14 @@ function toggleSentence(sent) {
   let added = false;
   if (state.sentences.has(sent.key)) {
     state.sentences.delete(sent.key);
+    AI.pendingS.delete(sent.key);AI.pendingT.delete(sent.key);
     forget('s', sent.key);
     if (isFocused('s', sent.key)) state.focus = null;
   } else {
     state.sentences.set(sent.key, sent);
     remember('s', sent.key);
     added = true;
-    queueTranslate(sent);
+    sentenceJob(queueTranslate(sent));
   }
   if (added) setFocus('s', sent.key);
   paint(); renderRail();
@@ -903,16 +1251,95 @@ function toggleSentence(sent) {
   queueDraftSave();
 }
 
-function focusEntry(kind, key) {
+// Animate the row's actual height so sticky headings, nested words and hit
+// testing follow the visible layout. Measure only the changed rows at rest.
+const rowMotion=new Map();
+const quietRows=matchMedia('(prefers-reduced-motion: reduce)');
+let rowFrame=0;
+function releaseRow(row){
+  row.style.removeProperty('height');
+  row.classList.remove('rail-moving');
+  rowMotion.delete(row);
+}
+function stopRows(){
+  cancelAnimationFrame(rowFrame);
+  rowFrame=0;
+  for(const row of rowMotion.keys())releaseRow(row);
+}
+function stepRows(now){
+  rowFrame=0;
+  for(const [row,m] of rowMotion){
+    if(!row.isConnected || !view.active){releaseRow(row);continue}
+    advanceSpring(m,m.end,Math.max(0,(now-m.last)/1000),.32,.18);
+    m.last=now;
+    if(Math.abs(m.x-m.end)<.2 && Math.abs(m.v)<5){
+      releaseRow(row);
+    }else{
+      row.style.height=m.x+'px';
+    }
+  }
+  if(rowMotion.size)rowFrame=requestAnimationFrame(stepRows);
+}
+function toggleRow(row,on,animate=true){
+  if(!row || row.classList.contains('on')===on)return;
+  const moving=rowMotion.get(row);
+  const play=animate && !railMini && !quietRows.matches && view.active;
+  const height=()=>parseFloat(getComputedStyle(row).height);
+  const start=play?height():0;
+  if(moving)releaseRow(row);
+  row.classList.toggle('on',on);
+  if(row.dataset.kind==='s'){
+    const sentence=state.sentences.get(row.dataset.key);
+    if(sentence){
+      const template=document.createElement('template');
+      template.innerHTML=sentCard(sentence,!on);
+      const card=template.content.firstElementChild;
+      row.className=card.className;
+      row.replaceChildren(...card.childNodes);
+    }
+  }
+  if(!play)return;
+  const end=height();
+  if(!Number.isFinite(start+end) || Math.abs(end-start)<.5)return;
+  rowMotion.set(row,{x:start,v:moving?.v||0,end,last:performance.now()});
+  row.style.height=start+'px';
+  row.classList.add('rail-moving');
+  if(!rowFrame)rowFrame=requestAnimationFrame(stepRows);
+}
+view.listen(window,'resize',stopRows);
+view.listen(quietRows,'change',stopRows);
+view.signal.addEventListener('abort',stopRows,{once:true});
+
+function focusEntry(kind, key, clicked = null) {
+  const previous = railScrollEl.querySelector('li[data-kind].on');
+  const anchor = clicked?.getBoundingClientRect().top;
+  const fromMini = railMini;
+  if (railMini) setRailMini(false);
+  lightKey = clicked && kind === 'w' ? key : '';
   setFocus(kind, key);
+  refreshLight();
+
   const bag = kind === 'w' ? state.words : kind === 'p' ? state.phrases : state.sentences;
   const e = bag.get(key);
-  renderRail();
-  railTo(kind, key);
+  if(clicked){
+    if(previous!==clicked)toggleRow(previous,false,!fromMini);
+    toggleRow(clicked,true,!fromMini);
+    if(fromMini)railScrollEl.scrollTop+=clicked.getBoundingClientRect().top-anchor;
+  }else{
+    renderRail();
+    railTo(kind,key);
+  }
   if (!e || !e.gis.length) return;
-  const el = spanOf(e.gis[0]);
+  const el = spanOf(activeGi(e));
   if (!el) return;
-  el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  const bounds = scrollEl.getBoundingClientRect();
+  const token = el.getBoundingClientRect();
+  if (!clicked || token.top < bounds.top || token.bottom > bounds.bottom) {
+    scrollEl.scrollTo({
+      top: scrollEl.scrollTop + token.top - bounds.top + (token.height - bounds.height) / 2,
+      behavior: 'smooth',
+    });
+  }
   el.classList.remove('pulse');
   void el.offsetWidth;
   el.classList.add('pulse');
@@ -926,22 +1353,26 @@ function dictGloss(w) {
 }
 
 // 选词台把义项全部摊开：这里只负责「选哪些词」，要不要考第 3 条义项留到考查编辑器再定。
-// 纸面默认只印前两条（见 buildSheet 的 on 数组），两处用的是同一次拆分结果。
+// 确认语境义后仅默认勾选首项，其余沿用前两条。
 function senseOf(w) {
   const pos = w.pos && w.pos !== '?' ? w.pos : null;
   const fromDict = () => {
+    const picked = review?.local(w);
+    if (picked) return { ...picked, shown:picked.items, ai:picked.source==='ai', more:0, open:true };
     if (!dict || !dict.has(w.base)) return null;
     const s = dict.senses(w.base, { pos, limit: 99 });
     if (!s.items.length) return null;
     return {
-      abbr: s.abbr || posZh(w.pos), pos: s.pos || w.pos || '',
+      source: !w.gis.length ? "dictionary" : undefined, abbr: s.abbr || posZh(w.pos), pos: s.pos || w.pos || '',
       shown: s.items, items: s.items, more: 0, open: true, ai: false,
     };
   };
   const fromAi = () => {
+    if (review?.rowFor(w) && !AI.forced.has(w.base)) return w.previousGloss || null;
     const a = AI.gloss.get(w.base);
     if (!a || !a.zh) return null;
-    return { abbr: posZh(a.pos || w.pos), pos: a.pos || w.pos || '', shown: [a.zh], items: [a.zh], more: 0, open: true, ai: true };
+    const items = a.zh.split(/[；;]/).map(x=>x.trim()).filter(Boolean);
+    return { abbr: posZh(a.pos || w.pos), pos: a.pos || w.pos || '', shown: items, items, more: 0, open: true, ai: true, source:w.gis.length ? 'ai' : 'dictionary' };
   };
   // 点过 👎 的词：AI 重答的那条优先，否则重做的结果被词库挡着，用户看不到变化
   const hit = AI.forced.has(w.base) ? (fromAi() || fromDict()) : (fromDict() || fromAi());
@@ -953,56 +1384,79 @@ function glossOf(w) {
   return { zh: s.shown.join('；'), ai: s.ai };
 }
 
+// 从句和考点分别分段。考点只画线，不能把同一从句切成零散的色块。
+function markedSentence(text, clauses, points) {
+  const marks = segmentMarks(text, {points});
+  return segmentMarks(text, {clauses}).map(part => {
+    const end = part.start + part.text.length;
+    if (part.cls.startsWith('mk ')) {
+      return '<span class="' + part.cls + '"><i class="tri"></i>' + esc(part.text) + '</span>';
+    }
+    const content = marks.map(mark => {
+      const a = Math.max(part.start, mark.start);
+      const b = Math.min(end, mark.start + mark.text.length);
+      if (b <= a) return '';
+      const fragment = esc(text.slice(a,b));
+      return mark.cls ? '<span class="' + mark.cls + '">' + fragment + '</span>' : fragment;
+    }).join('');
+    return part.cls && part.text.trim() ? '<span class="' + part.cls + '">' + content + '</span>' : content;
+  }).join('');
+}
+
+function grammarLabels(clauses, points) {
+  const groups = new Map();
+  function add(name, cls, explain) {
+    const key = cls + ':' + name;
+    if (!groups.has(key)) groups.set(key, {name,cls,count:0,hints:new Set()});
+    const group = groups.get(key);
+    group.count++;
+    if (explain) group.hints.add(explain);
+  }
+  for (const c of clauses) add(c.type, 's-' + c.cls, c.explain);
+  for (const p of points) add(p.type || GRAMMAR_CATS[p.cat] || '考点', 'g-' + p.cat, p.explain);
+  return [...groups.values()].map(g => ({
+    label:g.name + (g.count > 1 ? ' ×' + g.count : ''), cls:g.cls, hint:[...g.hints].join(' / ')
+  }));
+}
+
 // 句子卡片：从句底色 + 标记词三角 + 类型/先行词小标签（对照 PDF 第 9 页右栏）
 function sentCard(s, compact) {
   const g = AI.grammar.get(s.key);
-  // 按词边界截断，别把 rede… 这种半个词露出来
-  const short = (() => {
-    const n = 46;
-    if (s.text.length <= n) return s.text;
-    const cut = s.text.slice(0, n);
-    const sp = cut.lastIndexOf(' ');
-    return (sp > n * 0.6 ? cut.slice(0, sp) : cut) + '…';
-  })();
   const zh = AI.tr.get(s.key);
   const zhLine = zh
     ? '<div class="sent-zh">' + esc(zh) + '</div>'
     : AI.pendingT.has(s.key) ? '<div class="sent-zh pending">译文中…</div>' : '';
   const clauseList = (g && g.clauses) || [];
   const pointList = (g && g.points) || [];
-  if (compact || !g || (!clauseList.length && !pointList.length)) {
-    const names = clauseList.map((c) => c.type).concat(pointList.map((p) => p.type || GRAMMAR_CATS[p.cat] || '考点'));
+  const labels = grammarLabels(clauseList, pointList);
+  if (compact || !g || (!labels.length && !g.note && !Object.values(g.main || {}).some(Boolean))) {
+    const names = labels.map(group => group.label);
     const label = g
       ? (names.length ? names.join(' / ') : '未标出考点')
       : AI.pendingS.has(s.key) ? '分析中…' : AI.missS.has(s.key) ? '未能标注' : '语法待标注';
-    // 屏幕用截断版，纸面用全文——默写纸要能照着抄整句
     return '<li class="sent compact' + (isFocused('s', s.key) ? ' on' : '') + '" data-kind="s" data-key="' + esc(s.key) + '">' +
-      '<span class="w"><span class="w-short">' + esc(short) + '</span>' +
-      '<span class="w-full">' + esc(s.text) + '</span></span>' +
+      '<span class="w">' + esc(s.text) + '</span>' +
       '<span class="g"><b class="empty">' + esc(label) + '</b>' + acts('s', s.key) + '</span>' + zhLine + '</li>';
   }
-  const body = segmentMarks(s.text, g).map((seg) => {
-    if (!seg.cls) return esc(seg.text);
-    const isMk = seg.cls.split(' ')[0] === 'mk';
-    return '<span class="' + seg.cls + '">' + (isMk ? '<i class="tri"></i>' : '') + esc(seg.text) + '</span>';
-  }).join('');
-  const chips = clauseList.map((c) => '<span class="chip s-' + c.cls + '">' + esc(c.type) + '</span>').join('') +
-    pointList.map((p) => '<span class="chip g-' + p.cat + '" title="' + esc(p.explain || '') + '">' +
-      esc(p.type || GRAMMAR_CATS[p.cat] || '考点') + '</span>').join('');
-  const ants = clauseList.filter((c) => c.antecedent)
-    .map((c) => '<span class="chip dim">先行词 ' + esc(c.antecedent) + '</span>').join('');
-  // 说明按「从句 → 其它考点」排：先讲句子骨架，再讲时态、非谓语这些
-  const notes = clauseList.filter((c) => c.explain).map((c) => '<li>' + esc(c.explain) + '</li>').join('') +
-    pointList.filter((p) => p.explain).map((p) => '<li><b class="pt-cat g-' + p.cat + '">' +
-      esc(GRAMMAR_CATS[p.cat] || '考点') + '</b> ' + esc(p.explain) + '</li>').join('');
-  const mainBits = [g.main.subj, g.main.verb, g.main.obj].filter(Boolean).map(esc).join(' · ');
+  const body = markedSentence(s.text, clauseList, pointList);
+  const chips = labels.map(group => '<span class="chip ' + group.cls + '" title="' + esc(group.hint) + '">' +
+    esc(group.label) + '</span>').join('');
+  const ants = [...new Set(clauseList.map(c => c.antecedent).filter(Boolean))]
+    .map(word => '<span class="chip dim">先行词 ' + esc(word) + '</span>').join('');
+  const notes = [...new Set([
+    ...(g.note ? ['<li>' + esc(g.note) + '</li>'] : []),
+    ...clauseList.filter(c => c.explain).map(c => '<li>' + esc(c.explain) + '</li>'),
+    ...pointList.filter(p => p.explain).map(p => '<li><b class="pt-cat g-' + p.cat + '">' +
+      esc(GRAMMAR_CATS[p.cat] || '考点') + '</b> ' + esc(p.explain) + '</li>')
+  ])].join('');
+  const mainBits = [g.main?.subj, g.main?.verb, g.main?.obj].filter(Boolean).map(esc).join(' · ');
   return '<li class="sent' + (isFocused('s', s.key) ? ' on' : '') + '" data-kind="s" data-key="' + esc(s.key) + '">' +
     '<div class="sent-body">' + body + '</div>' +
     zhLine +
     '<div class="sent-chips">' + chips + ants + '</div>' +
     (notes ? '<ul class="sent-notes">' + notes + '</ul>' : '') +
     (mainBits ? '<div class="sent-main">主干：' + mainBits + '</div>' : '') +
-    '<div class="sent-foot"><span class="ai-tag">AI 标注</span>' + acts('s', s.key) + '</div>' +
+    '<div class="sent-foot">' + acts('s', s.key) + '</div>' +
   '</li>';
 }
 
@@ -1044,18 +1498,56 @@ function relRows(base) {
   return out.join('');
 }
 
+// 分号跟随前一义项，换行时下一义项从释义列起点开始。
+function glossParts(items, contextual = false) {
+  const parts = items.flatMap(t => String(t).split(/[;；]/)).map(t => t.trim()).filter(Boolean);
+  return parts.map((part, i) => {
+    const value = contextual && i === 0 ? '<strong class="context-first">' + esc(part) + '</strong>' : esc(part);
+    return '<span class="sense">' + value + (i + 1 < parts.length ? '；' : '') + '</span>';
+  }).join('');
+}
+
+function reviewTargets(w){
+  if(w.gis.length<2)return [w];
+  if(!w.targets)w.targets=w.gis.map(gi=>({
+    base:w.base,gi,gis:[gi],
+    get contextSense(){return gi===activeGi(w)?w.contextSense:w.occurrenceSenses?.[gi]},
+    set contextSense(value){
+      (w.occurrenceSenses??={})[gi]=value;
+      if(gi===activeGi(w))w.contextSense=value;
+    }
+  }));
+  return w.targets;
+}
+function knowledgeFor(w,s){
+  if(!w.localChecked){
+    for(const target of reviewTargets(w))review?.local(target);
+    w.lines=commonLines(dict,w);
+
+    w.localChecked=true;
+  }
+  w.knowledge=collect(w,s,w.lines);
+  return w.knowledge;
+}
 function wordCard(w, children) {
   const s = senseOf(w);
+  w.resolvedPos=normalizePos(s.pos)||normalizePos(s.abbr)||normalizePos(w.pos)||'?';
+  rememberSense(w,{...s,pos:w.resolvedPos});
   const depth = depthOfWord(w.base);
   const via = w.via && state.words.has(w.via.from) ? w.via : null;
-  let sub = s.abbr ? '<b class="pc-' + pcOf(s.pos) + '">' + esc(s.abbr) + '</b> ' : '';
-  if (s.shown.length) {
-    // 全部义项直接摊开，不再用 +N 折叠；问法（中写英 / 英写中）只在考查编辑器里出现
-    sub += '<span class="zh">' + esc(s.shown.join('；')) + '</span>';
-    if (s.ai) sub += '<i class="ai-dot" title="AI 按语境补的释义">AI</i>';
-  }
-  else if (AI.pendingG.has(w.base)) sub += '<span class="empty pending">补释义中…</span>';
-  else sub += '<span class="empty">待补释义</span>';
+  const groups=senseGroups(knowledgeFor(w,s),activeGi(w));
+  const posLabel=(pos,label)=>'<b class="pc-'+pcOf(pos)+'">'+esc(label||posZh(pos)||pos||'词性')+'</b>';
+  const correct='<button class="pos-choice" type="button" title="更正当前用法" aria-label="'+esc(w.base)+' 更正当前用法">'+posLabel(w.resolvedPos,s.abbr)+'</button>';
+  let sub=groups.map(({pos,rows})=>{
+    const label=pos===w.resolvedPos?correct:posLabel(pos);
+    const meanings=rows.map((r,i)=>{
+      const text=esc(r.definition);
+      return '<span class="sense">'+(r.isContextual?'<strong class="context-first">'+text+'</strong>':text)+(i+1<rows.length?'；':'')+'</span>';
+    }).join('');
+    return '<span class="pos-group">'+label+'<span class="zh">'+meanings+'</span></span>';
+  }).join('');
+  if(!sub)sub='<span class="pos-group">'+correct+'<span class="empty">'+(AI.pendingG.has(w.base)?'补释义中…':'待补释义')+'</span></span>';
+  if (!s.source && w.gis.length) sub += '<button type="button" class="sense-pending" title="核对当前原句">待确认</button>';
   const outside = w.gis.length ? '' : '<i class="rel-tag" title="不在本文中，由相近词联想加入">联想</i>';
   // 词频符号：挂在单词右上角，纸面清单里同一个符号，两边对得上
   const mark = sig(paperBand(w.base));
@@ -1071,9 +1563,9 @@ function wordCard(w, children) {
     ? '<div class="via"><span class="k k-' + via.rel + '">' + esc(REL_LABEL[via.rel] || '相关') + '</span>' +
       '<span>由 <b>' + esc(via.from) + '</b> 延伸 · 第 ' + (depth + 1) + ' 层</span></div>'
     : '';
-  return '<li class="word' + (isFocused('w', w.base) ? ' on' : '') + '" data-kind="w" data-key="' + esc(w.base) + '" data-depth="' + depth + '">' +
+  return '<li class="word' + (isFocused('w', w.base) ? ' on' : '') + '" data-kind="w" data-pc="' + pcOf(w.resolvedPos) + '" data-key="' + esc(w.base) + '" data-depth="' + depth + '">' +
     '<span class="w">' + esc(w.base) + mark + outside + '</span>' +
-    '<span class="g">' + sub.trim() + acts('w', w.base) + '</span>' +
+    '<span class="g">' + sub + acts('w', w.base) + '</span>' +
     tagline +
     origin +
     (rel ? '<div class="rel">' + rel + '</div>' : '') +
@@ -1096,28 +1588,98 @@ function renderBasket(words, phrases, sents) {
   if (badge) { badge.textContent = String(total); badge.hidden = total === 0; }
   const totalEl = $('bk-total');
   if (!totalEl) return;
-  totalEl.textContent = total ? words.length + ' 词 · ' + phrases.length + ' 短语 · ' + sents.length + ' 句' : '还没选';
-  const box = $('bk-groups');
-  if (!box) return;
-  if (!total) { box.innerHTML = '<div class="bk-empty">点文中的词、拖选短语或整句</div>'; return; }
-  const chip = (kind, key, text) => '<button type="button" class="bk-chip" data-kind="' + kind + '" data-key="' + esc(key) + '" title="' + esc(text) + '">' + esc(text) + '</button>';
-  const group = (label, chips) => chips.length
-    ? '<div class="bk-group"><span class="bk-label">' + label + '</span><span class="bk-chips">' + chips.join('') + '</span></div>'
-    : '';
-  box.innerHTML =
-    group('词', words.map((w) => chip('w', w.base, w.base))) +
-    group('短语', phrases.map((p) => chip('p', p.text.toLowerCase(), p.text))) +
-    group('句', sents.map((s) => chip('s', s.key, s.text.length > 42 ? s.text.slice(0, 42) + '…' : s.text)));
+  totalEl.textContent = words.length + ' 词 · ' + phrases.length + ' 短语 · ' + sents.length + ' 句';
 }
 
 // 右栏永远把三类全摊开：词、短语、句各按原文里第一次出现的位置排，联想词挂在父词下面。
 // 选中/点到的那一条只多展开细节（.on），其余行保持紧凑——不再有「只看一条」的过滤。
 const byFirstAppear = (a, b) => firstGi(a) - firstGi(b);
 
-function renderRail() {
+// 重建列表时，屏幕上方的词条可能增删或因补释义改变高度。
+// 记住首个可见词条相对滚动区的位置，列表在最顶部时保持从标题开始。
+function railAnchor() {
+  if (!railScrollEl.scrollTop) return null;
+  const viewport = railScrollEl.getBoundingClientRect();
+  const rows = railScrollEl.querySelectorAll('li[data-kind]');
+  for (const row of rows) {
+    const rect = row.getBoundingClientRect();
+    if (rect.top >= viewport.bottom) break;
+    if (rect.bottom <= viewport.top + 1 || !rect.height) continue;
+    const children = row.querySelector(':scope > .sub');
+    if (children && children.getBoundingClientRect().top <= viewport.top + 1) continue;
+    const { kind, key } = row.dataset;
+    // 滚动距离可能被浏览器取整，补位时也要把不足一像素的误差视作贴顶。
+    const distance = rect.top - viewport.top;
+    const offset = Math.abs(distance) <= 1 ? 0 : distance;
+    // 顶部词条被取消时，让原来紧随其后的单词接替它，不依赖被删行的高度。
+    if (kind === 'w' && !state.words.has(key)) {
+      const words = [...rows].filter(el => el.dataset.kind === 'w');
+      const next = words.slice(words.indexOf(row) + 1).find(el => state.words.has(el.dataset.key));
+      return next ? { kind, key: next.dataset.key, offset: Math.max(0, offset) } : null;
+    }
+    return { kind, key, offset };
+  }
+  return null;
+}
+
+const welcome = $('welcome');
+function greet() {
+  const hour = new Date().getHours();
+  $('greeting').textContent = hour < 5 || hour >= 18 ? 'Good evening!' : hour < 12 ? 'Good morning!' : 'Good afternoon!';
+}
+view.listen(window,'focus',()=>{if(!welcome.hidden)greet()});
+function decorateWelcome() {
+  const active = state.doc.text === greetingText;
+  welcome.hidden = $('preview-link').hidden = !active;
+  $('return-link').hidden = state.doc.text !== storyText;
+  if (!active) return;
+  greet();
+  const token = docEl.querySelector('[data-base="pencil"]');
+  if (!token) return;
+  const button = document.createElement('button');
+  button.id='welcome-pencil';
+  button.type='button';
+  button.setAttribute('aria-label','添加英文文本');
+  button.append($('swap').querySelector('svg').cloneNode(true));
+  button.onclick = e=>{e.stopPropagation();openTextEditor(true)};
+  token.before(button);
+}
+function loadExample(long=false) {
+  draftHistId='';
+  historyDrawer.setCurrent('');
+  const payload=sampleArticle(long);
+  boot(payload.source,undefined,true);
+  for(const word of payload.words){
+    const token=state.doc.tokens.find(t=>t.kind==='word' && t.text.toLowerCase()===word.base);
+    if(!token)continue;
+    word.base=token.base;
+    word.gi=token.gi;
+    word.occurrenceSenses=Object.fromEntries(occurrencesOfBase(token.base).map(gi=>[gi,{pos:word.pos,abbr:word.abbr,items:word.items,source:'manual'}]));
+  }
+  applyPayload(payload,{announce:false,skipBoot:true});
+  railScrollEl.scrollTop=0;
+}
+// 同一选词台内来回预览时保留手动增删、语境义和滚动位置。
+const examples = new Map();
+function switchExample(long) {
+  if (view.loading || entering || !view.active) return;
+  examples.set(state.doc.text, snapshotDraft());
+  const draft = examples.get(long ? storyText : greetingText);
+  flipTo(() => {
+    if (draft) restoreDraft(draft);
+    else loadExample(long);
+  });
+  saveDraftNow();
+}
+$('read-preview').onclick = () => switchExample(true);
+$('back-welcome').onclick = () => switchExample(false);
+
+function renderRail(anchor = railAnchor()) {
+
   const words = [...state.words.values()].sort(byFirstAppear);
   const phrases = [...state.phrases.values()].sort(byFirstAppear);
   const sents = [...state.sentences.values()].sort(byFirstAppear);
+
 
   renderBasket(words, phrases, sents);
 
@@ -1137,34 +1699,56 @@ function renderRail() {
     return wordCard(w, treeHtml(kids.get(b) || [], next));
   }).join('');
 
-  const emptyWordHint = state.bands.size && !state.words.size
-    ? '这一段没有' + bandLabel(state.bands) + '词'
-    : '单击文中的词';
-  $('words').innerHTML = roots.length ? treeHtml(roots, new Set()) : '<li class="empty-row">' + emptyWordHint + '</li>';
+  clearPreview();
+  $('words').innerHTML = treeHtml(roots, new Set());
+  selectedPositions = words.flatMap(w => w.gis).sort((a,b) => a-b);
+  stopFollowingMotion();
+  if(view.active && state.doc)approval(usageId,JSON.stringify([words.map(w=>[w.base,activeGi(w),w.knowledge?.map(s=>[s.pos,s.definition,s.occurrenceIds])]),phrases.map(p=>[phraseKey(p),p.zh]),sents.map(s=>[s.key,AI.tr.get(s.key)])]));
+  // Position and frequency stay intact when only the contextual POS changes.
+  for(const slice of $('hl').children){
+    const gi=Number(slice.dataset.gi), t=state.doc.tokens[gi];
+    const w=t && state.words.get(t.base);
+    if(!w)continue;
+    const pc=pcOf(positionOf(w,gi,t.pos));
+    if(slice.dataset.pc!==pc)slice.dataset.pc=pc;
+    const token=spanOf(gi);
+    if(token && token.dataset.pc!==pc)token.dataset.pc=pc;
+  }
+  refreshLight();
 
   const P = phrases.map((p) => {
-    const k = p.text.toLowerCase();
-    const a = AI.gloss.get(k);
-    const sub = a && a.zh
-      ? esc(a.zh) + '<i class="ai-dot" title="AI 按语境补的释义">AI</i>'
-      : AI.pendingG.has(k) ? '<span class="empty pending">补释义中…</span>'
-        : '<span class="empty">待补释义</span>';
-    return { key: k, title: p.text, sub };
+    const sub = p.zh ? glossParts([p.zh])
+      : phrasePending(p) ? '<span class="empty pending">正在判断语境义…</span>'
+      : '<span class="empty">待确认语境义</span>';
+    return { key: phraseKey(p), title: p.text, sub };
   });
   $('phrases').innerHTML = P.length
     ? P.map((r) => item('p', r.key, r.title, r.sub)).join('')
-    : '<li class="empty-row">拖选 2–4 个词</li>';
+    : '';
 
   $('sentences').innerHTML = sents.length
     ? sents.map((s) => sentCard(s, !isFocused('s', s.key))).join('')
-    : '<li class="empty-row">拖选整句</li>';
+    : '';
 
   for (const id of ['sec-w', 'sec-p', 'sec-s']) {
     const el = $(id);
-    if (el) el.classList.add('on');
+    if (el) el.classList.toggle('on', Boolean(el.querySelector('li')));
   }
 
-  setTimeout(queueAi, 0);
+  railScrollEl.style.removeProperty('--word-top');
+  if (anchor) {
+    const row = [...railScrollEl.querySelectorAll('li[data-kind]')].find(el =>
+      el.dataset.kind === anchor.kind && el.dataset.key === anchor.key);
+    if (row) {
+      const offset = row.getBoundingClientRect().top - railScrollEl.getBoundingClientRect().top;
+      const top = Math.max(0, railScrollEl.scrollTop + offset - anchor.offset - (anchor.offset===0?railHead():0));
+      if (anchor.kind === 'w' && anchor.offset === 0) {
+        railScrollEl.style.setProperty('--word-top', Math.ceil(top) + 'px');
+      }
+      railScrollEl.scrollTo({ top, behavior: 'instant' });
+    }
+  }
+  if(view.active && !leaving){review?.schedule();clearTimeout(aiTimer);aiTimer=setTimeout(queueAi,0)}
 }
 
 // ---- 默认标注：按当前「词频来源」分档，四档互斥 + 一档词频表外，档位可多选叠加 ----
@@ -1219,6 +1803,7 @@ function bandRange() {
 
 function syncSeg() {
   const r = bandRange();
+  drawRange(r?.[0]??-1,r?.[1]??-1);
   levelRail.setRange(r ? r[0] : -1, r ? r[1] : -1);
   const src = activeSource();
   const nameEl = $('level-src-name');
@@ -1226,7 +1811,7 @@ function syncSeg() {
   const srcBtn = $('level-src');
   if (srcBtn) srcBtn.title = '换词频来源' + (src && src.hint ? '：' + src.hint : '');
   const clear = $('level-clear');
-  if (clear) clear.disabled = !state.bands.size;
+  if (clear) clear.disabled = !state.bands.size && !state.words.size;
   const hit = $('level-hit');
   if (hit) {
     hit.setAttribute('aria-valuenow', String(r ? r[0] : 0));
@@ -1240,7 +1825,9 @@ function switchSource(id) {
   const src = freqSource(id);
   if (!src) return;
   state.freq = id;
+  for(const t of state.doc?.tokens||[])if(t.kind==='word')spanOf(t.gi).dataset.band=bandOfToken(t)||'base';
   writeJSON(localStorage, SRC_KEY, id);
+  lightKey='';
   state.words.clear();
   state.phrases.clear();
   state.sentences.clear();
@@ -1258,8 +1845,8 @@ function switchSource(id) {
 
 function requestSource(id) {
   if (!freqSource(id) || id === state.freq) return;
-  const dirty = state.words.size || state.phrases.size || state.sentences.size || state.bands.size;
-  if (!dirty) { switchSource(id); return; }
+
+
   pendingSrc = id;
   const nameEl = $('src-dlg-name');
   if (nameEl) nameEl.textContent = freqSource(id).label;
@@ -1290,7 +1877,7 @@ function applyAuto(bands, reason = '档位') {
   if (state.words.size) remember('w', [...state.words.keys()][0]);
   // 自动标注换了档，原来那条卡可能已经不在选中里了
   state.focus = null;
-  paint(); renderRail();
+  paint(); renderRail(); queueDraftSave();
   if (!active) return;
   const src = activeSource();
   const label = bandLabel(state.bands);
@@ -1309,86 +1896,324 @@ function applyAuto(bands, reason = '档位') {
 
 function tip(text) {
   if (restoring) return;
-  const el = $('tip');
-  el.textContent = text;
-  el.classList.remove('hide');
-  clearTimeout(tip.t);
-  tip.t = setTimeout(() => el.classList.add('hide'), 2600);
+  notify(text);
 }
 
 // ---- 选中范围 -> 词 / 短语 / 整句 ----
-const rangeOf = (from, to) => {
-  const out = [];
-  for (let i = from; i <= to; i++) out.push(i);
-  return out;
-};
-function textOf(from, to) {
-  const d = state.doc;
-  return d.text.slice(d.tokens[from].start, d.tokens[to].end).replace(/\s+/g, ' ').trim();
+// 鼠标与触屏共用同一份原始选区。确认前不改变右栏、高亮或草稿。
+const picker = $('phrase-picker');
+const pickerWords = $('picker-words');
+let picking = null;
+
+function updatePicker() {
+  const { words, keep, old } = picking;
+  const chosen = selectedPhrase(state.doc, words, keep);
+  for (const button of pickerWords.children) {
+    button.setAttribute('aria-pressed', String(keep.has(Number(button.dataset.gi))));
+  }
+  $('picker-count').textContent = '已保留 ' + keep.size + ' / ' + words.length;
+  $('picker-preview').textContent = chosen?.text || '请选择要保留的词';
+  $('picker-all').disabled = keep.size === words.length;
+  $('picker-remove').hidden = !old;
+  $('picker-save').disabled = !chosen || (keep.size === 1 && state.doc.tokens[chosen.gis[0]].kind !== 'word');
+  $('picker-save').textContent = keep.size === 1 ? '收录单词' : old ? '更新短语' : '收录短语';
 }
 
-// 拖选落下来之后怎么归类：
-// ① 一个词 → 选词；② 正好是一整句 → 句子；③ 2–4 个词 → 连续短语；
-// ④ 更长的范围 → 先请 AI 看「头 2–4 个词 + 尾 2–4 个词」能不能成一个中间夹成分的短语
-//    （take … into account / make … clear），能就按短语收，不能才退回整句
-async function routeSelection(gis) {
-  const from = Math.min.apply(null, gis), to = Math.max.apply(null, gis);
-  if (from === to) {
-    const el = spanOf(from);
-    toggleWord(el && el.dataset.base, from);
+function revisePicker(keep) {
+  picking.touched = true;
+  picking.keep = keep;
+  $('picker-status').textContent = '手动选择';
+  updatePicker();
+}
+
+pickerWords.addEventListener('click', e => {
+  const button = e.target.closest('button[data-gi]');
+  if (!button || !picking) return;
+  const gi = Number(button.dataset.gi);
+  const keep = picking.keep;
+  if (keep.has(gi)) keep.delete(gi);
+  else keep.add(gi);
+  revisePicker(keep);
+});
+$('picker-all').onclick = () => revisePicker(new Set(picking.words.map(w => w.gi)));
+$('picker-reset').onclick = () => {
+  revisePicker(new Set(picking.recommended));
+  $('picker-status').textContent = '已恢复推荐';
+};
+function closePicker() {
+  picking = null;
+  picker.close();
+}
+picker.addEventListener('cancel', () => { picking = null; });
+$('picker-cancel').onclick = closePicker;
+$('picker-sentence').onclick = () => {
+  const sent = sentenceAt(picking.words[0].gi);
+  closePicker();
+  if (state.sentences.has(sent.key)) focusEntry('s', sent.key);
+  else toggleSentence(sent);
+};
+function removePicked(old) {
+  const key = phraseKey(old);
+  state.phrases.delete(key);
+  forget('p', key);
+  if (isFocused('p', key)) state.focus = null;
+}
+function discardPhrase(old) {
+  removePicked(old);
+  paint(); renderRail(); queueDraftSave();
+}
+$('picker-remove').onclick = () => {
+  const old = picking.old;
+  closePicker();
+  discardPhrase(old);
+};
+$('picker-save').onclick = () => {
+  const { words, keep, old } = picking;
+  const match = selectedPhrase(state.doc, words, keep);
+  if (!match) return;
+  closePicker();
+  if (old) removePicked(old);
+  if (keep.size === 1) {
+    const token = state.doc.tokens[match.gis[0]];
+    const current = state.words.get(token.base);
+    if (!current || current.via || (current.gi ?? current.gis[0]) !== token.gi) {
+      toggleWord(token.base, token.gi);
+    } else {
+      setFocus('w', token.base);
+      paint(); renderRail({ kind: 'w', key: token.base, offset: 0 }); queueDraftSave();
+    }
     return;
   }
-  const n = to - from + 1;
-  const sent = sentenceAt(from);
-  if (sent && sent.gis.length === n && sent.gis[0] === from) { toggleSentence(sent); return; }
-  if (n <= 4) { togglePhrase(textOf(from, to), rangeOf(from, to)); return; }
-  if (n <= 12 && AI.configured && await tryGapPhrase(from, to)) return;
-  if (n >= 5 && sent) toggleSentence(sent);
-  else togglePhrase(textOf(from, to), rangeOf(from, to));
+  collectPhrase(match, old);
+};
+
+function collectPhrase(match, old) {
+  const key = phraseKey(match);
+  preparePhrase(state.doc, match, old && phraseKey(old) === key ? old : match);
+  state.phrases.set(key, match);
+  remember('p', key);
+  setFocus('p', key);
+  paint(); renderRail(); railTo('p', key); queueDraftSave();
 }
 
-// 中间夹词的短语：让 AI 判断头取几个词、尾取几个词，并给出中文释义
-async function tryGapPhrase(from, to) {
-  const n = to - from + 1;
-  const text = textOf(from, to);
-  const key = text.toLowerCase();
-  if (state.phrases.has(key)) return true;
-  tip('识别短语中…');
+async function suggestGap(session) {
+  const { words } = session;
+  const first = words[0], last = words.at(-1);
+  const text = state.doc.text.slice(first.start, last.end);
+  $('picker-status').textContent = '正在推荐，可直接选择';
+  let result;
   try {
-    const j = await callAi({ task: 'phrase', text, count: n });
-    const r = j && j.data;
-    if (!r || !r.head || !r.tail) return false;
-    const words = text.split(' ');
-    const headText = words.slice(0, r.head).join(' ');
-    const tailText = words.slice(n - r.tail).join(' ');
-    addPhrase(headText + ' … ' + tailText, rangeOf(from, to), r);
-    tip('识别为短语：' + headText + ' … ' + tailText + (r.zh ? '（' + r.zh + '）' : ''));
-    return true;
-  } catch (err) {
-    console.warn('AI 短语识别失败：', err);
-    return false;
+    const reply = await callAi({ task: 'phrase', text, count: words.length });
+    result = reply?.data;
+  } catch { /* 未联网时保留完整选区 */ }
+  // 弹窗已关闭或用户已经调整过，迟到的推荐不能改变当前结果。
+  if (picking !== session) return;
+  const match = result && gapPhrase(words, result);
+  if (match) {
+    session.recommended = match.gis;
+    if (!session.touched) {
+      session.keep = new Set(match.gis);
+      updatePicker();
+    }
+  }
+  if (session.touched) return;
+  $('picker-status').textContent = match ? '已推荐保留范围' : '默认完整保留';
+}
+
+function routeSelection(gis) {
+  mixLight();
+  const warning = $('selection-warning');
+  if (picker.open || warning.open || !gis.length) return;
+  const { kind, words } = classifySelection(state.doc, gis[0], gis.at(-1));
+  if (kind === 'crossed') { warning.showModal(); return; }
+  if (kind === 'empty') return;
+  const first = words[0], last = words.at(-1);
+  if (kind === 'sentence') { toggleSentence(sentenceAt(first.gi)); return; }
+  if (kind === 'word') {
+    if (first.kind === 'word') toggleWord(first.base, first.gi);
+    return;
+  }
+  const old = [...state.phrases.values()].find(p =>
+    (p.gap?.from ?? p.gis[0]) === first.gi && (p.gap?.to ?? p.gis.at(-1)) === last.gi);
+  if (kind === 'pair') {
+    if (old) discardPhrase(old);
+    else collectPhrase(selectedPhrase(state.doc, words, new Set([first.gi, last.gi])));
+    return;
+  }
+  const known = recommendPhrase(words);
+  const recommended = known?.gis || words.map(w => w.gi);
+  picking = { words, old, recommended, keep: new Set(old?.gis || recommended),
+    touched: false };
+  pickerWords.innerHTML = words.map(w =>
+    '<button type="button" data-gi="' + w.gi + '">' + esc(w.text) + '</button>').join('');
+  $('picker-status').textContent = old ? '上次选择' : known ? '已推荐保留范围' : '默认完整保留';
+  updatePicker();
+  picker.showModal();
+  pickerWords.scrollTop = 0;
+  if (!known && !old && words.length >= 3 && words.length <= 12 && AI.configured) {
+    suggestGap(picking);
   }
 }
 
-function addPhrase(text, gis, gap) {
-  const key = text.toLowerCase();
-  if (state.phrases.has(key)) return;
-  // head / tail 是「头取几个词、尾取几个词」：中间那些词不算短语的一部分，
-  // 纸面上头尾照画半高色条，中间只连一条底部虚线
-  state.phrases.set(key, { text, gis, head: gap ? gap.head : null, tail: gap ? gap.tail : null });
-  if (gap && gap.zh) AI.gloss.set(key, { zh: gap.zh, pos: '' });
-  remember('p', key);
-  setFocus('p', key);
-  paint(); renderRail();
-  railTo('p', key);
+// 原生选区结束时浏览器可能仍保留 :hover。按下即清除，只有松键移动才重新提示。
+// 标点、词间空格和行尾空白都沿用正文标注的排版坐标。
+let selectedPositions = [];
+const followButton = $('rail-follow');
+let following = false, motion = null, frame = 0, previewRow = null;
+function stopFollowingMotion() {
+  cancelAnimationFrame(frame);
+  frame = 0;
+  motion = null;
 }
+function clearPreview() {
+  toggleRow(previewRow,false,false);
+  previewRow = null;
+}
+function deselectEntry() {
+  state.focus = null;
+  lightKey = '';
+  toggleRow(railScrollEl.querySelector('li[data-kind].on'),false);
+  refreshLight();
+  queueDraftSave();
+}
+function setFollowing(on) {
+  stopFollowingMotion();
+  toggleRow(previewRow,false);
+  previewRow=null;
+  following = on;
+  followButton.setAttribute('aria-pressed', String(on));
+  followButton.title = on ? '关闭阅读跟随' : '开启阅读跟随';
+  if (on && railMini) setRailMini(false);
+  if (on && state.focus) deselectEntry();
+}
+const mouseAvailable = matchMedia('(any-hover: hover) and (any-pointer: fine)');
+followButton.onclick = () => setFollowing(mouseAvailable.matches && !following);
+view.listen(mouseAvailable, 'change', e => {
+  if (!e.matches && following) setFollowing(false);
+});
+view.listen(window, 'blur', stopFollowingMotion);
+view.listen(window, 'resize', stopFollowingMotion);
+view.signal.addEventListener('abort', stopFollowingMotion, {once:true});
+for (const event of ['wheel','pointerdown']) {
+  railScrollEl.addEventListener(event, stopFollowingMotion, {passive:true});
+}
+scrollEl.addEventListener('scroll', stopFollowingMotion, {passive:true});
+
+// 临界阻尼的解析解。目标改变时沿用当前位置和速度，避免反复从静止起步。
+function advanceReading(now) {
+  frame = 0;
+  const m = motion;
+  if (!m || !view.active || !following || !m.row.isConnected) return stopFollowingMotion();
+  const dt = Math.max(0, Math.min(.05, (now - m.time) / 1000));
+  m.time = now;
+  const rate = 13, decay = Math.exp(-rate * dt);
+  const delta = m.y - m.target, slope = m.v + rate * delta;
+  m.y = m.target + (delta + slope * dt) * decay;
+  m.v = (m.v - rate * slope * dt) * decay;
+  const settled = m.reduced || (Math.abs(m.y-m.target)<.6 && Math.abs(m.v)<8);
+  if (!settled) {
+    railScrollEl.scrollTop = m.y;
+    frame = requestAnimationFrame(advanceReading);
+    return;
+  }
+  railScrollEl.scrollTop = m.target;
+  m.y = m.target;
+  m.v = 0;
+  if (m.hit == null) return;
+  if (now - m.since < 350) {
+    frame = requestAnimationFrame(advanceReading);
+    return;
+  }
+  // 仅展示已有详情，不触发反向原文定位、AI 调用或手动选中。
+  previewRow = m.row;
+  toggleRow(previewRow,true);
+}
+function trackWord(base, hit) {
+  const now = performance.now();
+  if (motion?.base === base) {
+    if (motion.hit === hit) return;
+    motion.hit = hit;
+    motion.since = now;
+  } else {
+    const row = $('words').querySelector('li[data-key="' + CSS.escape(base) + '"]');
+    if (!row) return;
+    const top = () => row.getBoundingClientRect().top - railScrollEl.getBoundingClientRect().top - railHead();
+    const distance = top();
+    if (previewRow && previewRow !== row) clearPreview();
+    const target = Math.max(0, railScrollEl.scrollTop + top());
+    const y = Math.max(0, target - distance);
+    railScrollEl.style.setProperty('--word-top', Math.ceil(Math.max(y,target))+'px');
+    railScrollEl.scrollTop = y;
+    motion = {base, row, hit, since:now, time:now, target, y, v:motion?.v || 0,
+      reduced:matchMedia('(prefers-reduced-motion: reduce)').matches};
+  }
+  if (!frame) frame = requestAnimationFrame(advanceReading);
+}
+function positionAtPointer(e) {
+  const token = e.target.closest('[data-gi]');
+  if (token) return Number(token.dataset.gi);
+  const gap = e.target.closest('[data-after]');
+  if (gap) return Number(gap.dataset.after);
+  if (!geometry || !readingLines.length) return null;
+  const origin = $('hl').getBoundingClientRect();
+  const y = e.clientY - origin.top, x = e.clientX - origin.left;
+  let lo = 0, hi = readingLines.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (readingLines[mid].bottom < y) lo = mid + 1;
+    else hi = mid;
+  }
+  const line = readingLines[lo];
+  if (!line) return Infinity;
+  if (y < line.top) return -1;
+  const item = line.items.find(part => part.right >= x);
+  if (!item) return line.items.at(-1).gi;
+  return x < item.left ? item.gi - 1 : item.gi;
+}
+function followReading(e) {
+  if (!following || !selectedPositions.length || !view.active || e.target.closest('button')) return;
+  const gi = positionAtPointer(e);
+  if (gi == null) return;
+  // 同一词每次出现都参与定位，联想词没有原文位置则不参与。
+  let lo = 0, hi = selectedPositions.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (selectedPositions[mid] <= gi) lo = mid + 1;
+    else hi = mid;
+  }
+  const base = state.doc.tokens[selectedPositions[Math.max(0, lo-1)]].base;
+  trackWord(base, e.target.closest('.tk[data-base]') && selectedPositions[lo-1] === gi ? gi : null);
+}
+docEl.addEventListener('pointermove', e => {
+  if (!e.buttons && e.pointerType === 'mouse') followReading(e);
+}, {passive:true});
+for (const event of ['pointerdown','pointerleave','pointercancel','pointerup']) {
+  docEl.addEventListener(event, stopFollowingMotion);
+}
+let hoveredToken = null;
+function clearTokenHover() {
+  hoveredToken?.classList.remove('mouse-hover');
+  hoveredToken = null;
+}
+docEl.addEventListener('pointermove', (e) => {
+  if (e.pointerType !== 'mouse' || e.buttons) return;
+  const token = e.target.closest('.tk');
+  if (token === hoveredToken) return;
+  clearTokenHover();
+  hoveredToken = token;
+  token?.classList.add('mouse-hover');
+});
+docEl.addEventListener('pointerdown', clearTokenHover);
+docEl.addEventListener('pointerleave', clearTokenHover);
+docEl.addEventListener('pointercancel', clearTokenHover);
+view.listen(window,'blur', clearTokenHover);
 
 // 拖选后浏览器还会补一个 click，用这个标记把它吃掉，避免同一次拖选又被当成单击
 let suppressClick = false;
 
 // 监听挂在 document 上：从正文里往外拖时，mouseup 的落点常常已经不在 #doc 里
 // （句号右侧、正文下方的空白），挂在 docEl 上根本收不到事件。起点是否在正文里由下面的 anchor 判断。
-document.addEventListener('mouseup', () => {
+view.listen(document,'mouseup', () => {
   const sel = window.getSelection();
   if (!sel || sel.isCollapsed || !sel.rangeCount) return;
   const range = sel.getRangeAt(0);
@@ -1398,7 +2223,12 @@ document.addEventListener('mouseup', () => {
   if (!anchor || !docEl.contains(anchor)) return;
   const gis = [];
   for (const el of docEl.querySelectorAll('.tk')) {
-    if (range.intersectsNode(el)) gis.push(Number(el.dataset.gi));
+    // 只计入实际选到的字符。终点刚好停在下一个词的偏移 0 时，不能算跨句。
+    const text = el.firstChild;
+    if (!text || !range.intersectsNode(text)) continue;
+    const start = range.startContainer === text ? range.startOffset : 0;
+    const end = range.endContainer === text ? range.endOffset : text.length;
+    if (start < end) gis.push(Number(el.dataset.gi));
   }
   sel.removeAllRanges();
   if (!gis.length) return;
@@ -1413,7 +2243,7 @@ docEl.addEventListener('click', (e) => {
   if (!el || el.classList.contains('plain')) return;
   const sel = window.getSelection();
   if (sel && !sel.isCollapsed) return;
-  toggleWord(el.dataset.base, Number(el.dataset.gi));
+  toggleWord(el.dataset.base, Number(el.dataset.gi), null, null, true);
 });
 
 // 手机上系统会把长按/拖动当成选字，弹出手柄而拿不到我们的 range。
@@ -1468,7 +2298,7 @@ function endTouchDrag(e) {
 docEl.addEventListener('pointerdown', (e) => {
   if (e.pointerType === 'mouse' || (e.button != null && e.button > 0)) return;
   const el = e.target.closest('.tk');
-  if (!el || el.classList.contains('plain')) return;
+  if (!el) return;
   touchDrag = {
     id: e.pointerId,
     from: Number(el.dataset.gi),
@@ -1517,7 +2347,7 @@ docEl.addEventListener('contextmenu', (e) => {
   if (touchDrag) e.preventDefault();
 });
 
-document.addEventListener('keydown', (e) => {
+view.listen(document,'keydown', (e) => {
   if (e.key === 'Escape') {
     const sel = window.getSelection();
     if (sel) sel.removeAllRanges();
@@ -1533,58 +2363,91 @@ function sentenceOf(key) {
   for (const s of state.sentences.values()) if (s.key === key) return s;
   return null;
 }
-function phraseOf(key) {
-  for (const p of state.phrases.values()) if (p.text.toLowerCase() === key) return p;
-  return null;
-}
-
 // 赞：只在本机记一笔，不发请求。踩：把这条打回重做（更强的推理、不吃旧缓存）。
 // 重做：清掉这一条的旧结果，带 retry 重新问（更强推理、不吃缓存）
-function handleRedo(kind, key) {
-  tries.delete(kind === 's' ? 's:' + key : key);
-  if (kind === 'w') {
-    AI.forced.add(key);
-    AI.gloss.delete(key); AI.missG.delete(key);
-    askGlossOne(key, contextOf(key), 'bad');
-  } else if (kind === 'p') {
-    const p = phraseOf(key);
-    AI.gloss.delete(key); AI.missG.delete(key);
-    askGlossOne(key, p ? contextOfPhrase(p) : '', 'bad');
-  } else if (kind === 's') {
-    const s = sentenceOf(key);
-    AI.grammar.delete(key); AI.missS.delete(key);
-    if (s) retryGrammarOnce(s); else { AI.missS.add(key); renderRail(); }
-  }
+async function handleRedo(kind,key){
+  const w=entryFor(kind,key);
+  if(!w||w.redoing || (kind==='p'&&phrasePending(w)) ||
+    (kind==='s'&&(AI.pendingS.has(key)||AI.pendingT.has(key))))return tip('正在处理，请稍候');
+  const previous=snapshotEntry(kind,w),id=useKey(kind,w),oldHistory=w.versions?.[id];
+  w.redoing=true;renderRail();
+  try{
+    let next;
+    if(kind==='s'){
+      tip('正在重新生成语法和译文…');
+      const [analysis,translation]=await Promise.allSettled([
+        callAi({task:'grammar',sentence:w.text,retry:'bad'}),
+        callAi({task:'translate',sentences:[w.text],retry:'bad'})
+      ]);
+      if(entryFor(kind,key)!==w)return;
+      const zh=translation.value?.items?.[0]?.zh?.trim();
+      const g=normalizeGrammar(analysis.value?.data,w.text);
+      const valid=g.clauses.length || g.points.length || Object.values(g.main).some(Boolean) || g.note;
+      const reason=r=>String(r.reason?.message || '未返回有效内容').slice(0,90);
+      if(!zh && !valid)throw Error('语法：'+reason(analysis)+'，译文：'+reason(translation));
+      next={zh:zh||previous.zh,grammar:valid?g:previous.grammar,source:'ai'};
+      if(view.active){
+        if(!zh)tip('语法已更新，译文未更新：'+reason(translation));
+        else if(!valid)tip('译文已更新，语法未更新：'+reason(analysis));
+        else tip('语法和译文已重新生成');
+      }
+    }else{
+      const ctx=kind==='p'?w.ctx:contextOf(key);
+      const result=await callAi({task:'gloss',items:[{w:kind==='p'?w.text:key,ctx,phrase:kind==='p'}],retry:'bad'});
+      const entry=result.items?.find(x=>x.w?.toLowerCase()===(kind==='p'?w.text:key).toLowerCase());
+      if(!entry?.zh)throw Error('未返回对应释义');
+      const pos=normalizePos(entry.pos)||previous.pos;
+      next=kind==='p'?{zh:entry.zh,source:'ai'}:{pos,abbr:posZh(pos),items:entry.zh.split(/[；;]/).map(x=>x.trim()).filter(Boolean),source:'ai'};
+    }
+    if(entryFor(kind,key)!==w||id!==useKey(kind,w)||oldHistory!==w.versions?.[id])return;
+    recordVersion(kind,w,previous,next,'ai');
+    aiSave();
+  }catch(err){if(view.active && entryFor(kind,key)===w)tip('重做未完成，保留原版本。'+err.message)}
+  finally{w.redoing=false;if(view.active && entryFor(kind,key)===w){renderRail();saveDraftNow()}}
 }
 
 function onRailClick(e) {
+  const version=e.target.closest('[data-step]');
+  if(version){stepVersion(version.dataset.kind,version.dataset.key,Number(version.dataset.step));return}
+  const unresolved = e.target.closest('.sense-pending,.pos-choice');
+  if (unresolved) {
+    const w = state.words.get(unresolved.closest('li.word').dataset.key);
+    if (w) resolveMissing([w],false);
+    return;
+  }
   const redo = e.target.closest('.redo');
   if (redo) {
     e.stopPropagation();
-    handleRedo(redo.dataset.kind, redo.dataset.key);
+    sentenceJob(handleRedo(redo.dataset.kind, redo.dataset.key));
     return;
   }
   const x = e.target.closest('.x');
   if (x) {
     e.stopPropagation();
     const bag = x.dataset.kind === 'w' ? state.words : x.dataset.kind === 'p' ? state.phrases : state.sentences;
+    if(x.dataset.kind==='w')AI.forced.delete(x.dataset.key);
     bag.delete(x.dataset.key);
+    if(x.dataset.kind==='s'){AI.pendingS.delete(x.dataset.key);AI.pendingT.delete(x.dataset.key)}
     forget(x.dataset.kind, x.dataset.key);
+    if (isFocused(x.dataset.kind, x.dataset.key)) state.focus = null;
     paint(); renderRail();
+    queueDraftSave();
     return;
   }
   const rw = e.target.closest('.rw');
   if (rw) {
     e.stopPropagation();
     const owner = rw.closest('li.word');
-    toggleWord(rw.dataset.rel, null, owner ? owner.dataset.key : null, rw.dataset.g);
+    toggleWord(rw.dataset.rel, null, owner ? owner.dataset.key : null, rw.dataset.g, true);
     return;
   }
   const li = e.target.closest('li[data-kind]');
   if (li) {
-    // 缩略图里点一条：先恢复正常视图（排版会重算），再滚到那一条
-    if (railMini) setRailMini(false);
-    focusEntry(li.dataset.kind, li.dataset.key);
+    const same = isFocused(li.dataset.kind, li.dataset.key) || previewRow === li;
+    if (following) setFollowing(false);
+    if (same && !railMini) deselectEntry();
+    else focusEntry(li.dataset.kind, li.dataset.key, li);
+    queueDraftSave();
   }
 }
 
@@ -1595,39 +2458,43 @@ function onRailClick(e) {
   let drag = null;
   const zoneAt = (clientX) => {
     const r = hit.getBoundingClientRect();
-    const t = Math.max(0, Math.min(0.9999, (clientX - r.left) / Math.max(1, r.width)));
+    const t = Math.max(0, Math.min(0.9999, (clientX - r.left - 14) / Math.max(1, r.width - 28)));
     return Math.min(4, Math.floor(t * 5));
   };
   hit.addEventListener('pointerdown', (e) => {
-    if (!dock.isOpen('level')) return;
+    if (!frequency.open)return;
     const z = zoneAt(e.clientX);
     drag = { a: z, b: z, x0: e.clientX, moved: false };
     try { hit.setPointerCapture(e.pointerId); } catch { /* 老浏览器没有 */ }
-    dock.hold('level', true);
-    levelRail.setRange(z, z);
+
+    drawRange(z,z);
     e.preventDefault();
   });
   hit.addEventListener('pointermove', (e) => {
     if (!drag) return;
     if (Math.abs(e.clientX - drag.x0) > 3) drag.moved = true;
     drag.b = zoneAt(e.clientX);
-    levelRail.setRange(Math.min(drag.a, drag.b), Math.max(drag.a, drag.b));
+    drawRange(Math.min(drag.a, drag.b), Math.max(drag.a, drag.b));
   });
   const end = () => {
     if (!drag) return;
     const a = drag.a, b = drag.b, moved = drag.moved;
     drag = null;
-    dock.hold('level', false);
+
     const lo = Math.min(a, b), hi = Math.max(a, b);
     const same = state.bands.size === 1 && state.bands.has(BAND_ORDER[lo]);
-    if (!moved && lo === hi && same) applyAuto(new Set()); // 点同一个单档再点一次＝关掉
+    if (!moved && lo === hi && same) clearBands(); // 点同一个单档再点一次＝关掉
     else applyAuto(new Set(BAND_ORDER.slice(lo, hi + 1)));
   };
   hit.addEventListener('pointerup', end);
-  hit.addEventListener('pointercancel', end);
+  hit.addEventListener('pointercancel',()=>{drag=null;syncSeg()});
 })();
 
-$('level-clear').addEventListener('click', (e) => { e.stopPropagation(); applyAuto(new Set()); });
+function clearBands(){
+  if(confirm('清空当前词频档位和全部已选单词？短语和句子会保留。'))applyAuto(new Set());
+  else syncSeg();
+}
+$('level-clear').onclick=clearBands;
 // 换来源：注册表里有几个就按顺序循环（当前两个：高考 ↔ 通用）；有选词时先弹确认
 $('level-src').addEventListener('click', (e) => {
   e.stopPropagation();
@@ -1646,38 +2513,36 @@ $('src-dlg-ok').addEventListener('click', () => {
 });
 $('src-dlg').addEventListener('close', () => { pendingSrc = ''; });
 
-// 篮子：点一条＝右栏滚到那一条，纸面同时跳过去
-$('bk-groups').addEventListener('click', (e) => {
-  const chip = e.target.closest('.bk-chip');
-  if (!chip) return;
-  e.stopPropagation();
-  if (railMini) setRailMini(false);
-  focusEntry(chip.dataset.kind, chip.dataset.key);
-});
-
-// 右栏右上角：正常 / 缩略两种排版来回切，切换即回顶部
+// 右栏右上角：换排版时保留首个可见条目。
 const miniBtn = $('rail-mini');
-if (miniBtn) miniBtn.addEventListener('click', (e) => { e.stopPropagation(); setRailMini(!railMini); });
+if(miniBtn)miniBtn.addEventListener('click',e=>{
+  e.stopPropagation();
+  const anchor=railAnchor();
+  if (following) setFollowing(false);
+  setRailMini(!railMini);
+  if(anchor)railTo(anchor.kind,anchor.key,'instant');
+
+  queueDraftSave();
+});
 
 // 清单数据：屏幕选完就落成一份纯数据，排版页只认这份数据，不认选词台的 DOM
 function buildSheet() {
-  const words = [...state.words.values()].map((w) => {
+  const words = [...state.words.values()].sort(byFirstAppear).map((w) => {
     const s = senseOf(w);
-    // 全部义项都带过去：考查编辑器把第 3 条以后的压在灰色里，
-    // 纸面默认只印前两条（on 数组），要考哪条由编辑器决定
-    let all = s.items;
-    if (dict && dict.has(w.base)) {
-      const full = dict.senses(w.base, { pos: s.pos || w.pos || null, limit: 99 });
-      if (full.items.length) all = full.items;
-    }
+    const knowledge=knowledgeFor(w,s);
+    const all=knowledge.map(v=>v.definition);
     return {
       base: w.base,
-      pos: s.pos || w.pos || '',
+      pos: normalizePos(s.pos)||normalizePos(s.abbr)||w.pos||'',
+      occurrenceSenses:w.gis.length>1 && w.occurrenceSenses && Object.keys(w.occurrenceSenses).length ? w.occurrenceSenses : undefined,
       abbr: s.abbr,
-      // 词频档跟着数据一起走：纸面上的 0/1/2/3/* 就靠它
+      // 考查编辑器使用当前的词频档
       band: paperBand(w.base),
-      items: all,
-      on: all.map((_, i) => i < 2),
+      items: all, knowledge, curated:w.curated, occurrenceIds:w.gis, versions:w.versions, removed:w.removed,
+      on: s.source && w.restoredOn?.length === all.length ? w.restoredOn : all.map((_, i) => knowledge[i].isContextual || i < 2),
+      gi: w.gi ?? w.gis[0],
+      contextSource: s.source,
+      contextPending: Boolean(w.gis.length && !s.source),
       ai: s.ai,
       // PDF 只分两级：第 2 层及以下一律压成第 2 层
       // 默写默认问法：高频/初中词「给中文写英文」，其余「给英文写中文」（见 dict.examDir）。
@@ -1691,20 +2556,26 @@ function buildSheet() {
       via: w.via && state.words.has(w.via.from) ? { rel: w.via.rel, from: w.via.from } : null,
     };
   });
-  const phrases = [...state.phrases.values()].map((p) => {
-    const k = p.text.toLowerCase();
-    const a = AI.gloss.get(k);
-    return { text: p.text, zh: a && a.zh ? a.zh : '', ai: Boolean(a && a.zh) };
-  });
+  const phrases = [...state.phrases.values()].map(p=>({...phraseSnapshot(p),versions:p.versions}));
   const sentences = [...state.sentences.values()].map((s) => ({
-    text: s.text,
+    text: s.text, contextSource:s.source,versions:s.versions, sentenceKey:s.key,
     zh: AI.tr.get(s.key) || '',
     grammar: AI.grammar.get(s.key) || null,
   }));
+  const saved=state.savedExam;
+  const retain=saved && [[words,'words','base'],[phrases,'phrases','text'],[sentences,'sentences','text']].every(([items,k,prop])=>
+    items.length===saved[k]?.length && items.every((row,i)=>row[prop]===saved[k][i][prop]));
+  if(retain)for(const [items,k] of [[words,'words'],[phrases,'phrases'],[sentences,'sentences']])
+    items.forEach((row,i)=>{row.uid=saved[k][i].uid});
   return {
+    ...(retain?{marks:saved.marks,dir:saved.dir}:{}),
     v: 1,
-    createdAt: new Date().toISOString(),
-    source: state.doc ? state.doc.text : '',
+    createdAt: state.createdAt ||= new Date().toISOString(),
+    usageId,
+    mergedExam: true,
+    printTitle: state.printTitle, note: state.note, custom:state.custom,
+    historyId: draftHistId,
+    source: state.doc ? state.doc.text : '', sourceStyles:state.sourceStyles,
     freq: state.freq,
     words, phrases, sentences,
   };
@@ -1719,6 +2590,10 @@ let draftTimer = 0;
 function snapshotDraft() {
   if (!state.doc) return null;
   return {
+    mini:railMini,
+    scroll:scrollEl.scrollTop,
+    railScroll:railScrollEl.scrollTop,
+    focus:state.focus,
     text: state.doc.text,
     bands: [...state.bands],
     freq: state.freq,
@@ -1728,7 +2603,7 @@ function snapshotDraft() {
 }
 
 function saveDraftNow() {
-  if (restoring) return;
+  if (restoring || !view.active || view.loading) return;
   const snap = snapshotDraft();
   if (snap) saveSelectDraft(snap);
 }
@@ -1740,54 +2615,170 @@ function queueDraftSave() {
 }
 
 // 关页面/切到别的页时补存一次，防抖那 400ms 不至于把最后一次点选丢掉
-addEventListener('pagehide', saveDraftNow);
+view.listen(window,'pagehide', saveDraftNow);
 
 // 还原顺序：先分词 → 再摆回档位开关 → 最后用草稿里的清单重建选中集。
 // 注意别走 applyAuto：那会按档位把词重新圈一遍，用户离开前特意取消的词又冒出来。
 function restoreDraft(draft) {
-  boot(draft.text);
+  if(freqSource(draft.freq))state.freq=draft.freq;
+  boot(draft.text,draft.payload?.usageId,true,draft.payload?.sourceStyles);
+  draftHistId = draft.payload?.historyId || '';
+  historyDrawer.setCurrent(draftHistId);
   state.bands = new Set(Array.isArray(draft.bands) ? draft.bands : []);
   if (freqSource(draft.freq)) state.freq = draft.freq;
   syncSeg();
+  state.focus=draft.focus||null;
   applyPayload(draft.payload, { announce: false, skipBoot: true });
   // auto 集合决定切档时「哪些算手工增删」，跟着一起回来
   state.auto = new Set(Array.isArray(draft.auto) ? draft.auto : []);
-  paint();
-  renderRail();
+  if(draft.mini)setRailMini(true);
+  scrollEl.scrollTop=draft.scroll||0;
+  railScrollEl.scrollTop=draft.railScroll||0;
 }
 
-$('cta').addEventListener('click', () => {
-  const w = state.words.size, p = state.phrases.size, s = state.sentences.size;
-  if (!w && !p && !s) { tip('先选点东西'); return; }
-  saveDraftNow();
-  const sheet = buildSheet();
+// 只让真正按原句确认过的义项进入考查。离线或模型缺答时允许就地确认。
+function resolveMissing(words,continueAfter) {
+  const dialog = document.createElement('dialog');
+  dialog.className = 'sense-dialog';
+  const current = review;
+  dialog.innerHTML = '<div class="dlg-in"><h3>确认语境义 · '+words.length+' 词</h3>'+
+    '<p class="dlg-note">点击符合原句的义项，或直接填写。'+
+    (current.error ? esc(current.error.slice(0,80))+'。' : '')+
+    (reviewOnline ? '也可以重试未完成的词。' : '自动复核需登录云端或配置 <a href="/public/ai.html" target="_blank" rel="noopener">AI 服务</a>。')+
+    '</p><div class="sense-list"></div><div class="dlg-row"><button type="button" data-close>返回</button>'+
+    '<button type="button" data-retry>重新复核</button><button type="button" class="primary" data-accept>'+
+    (continueAfter ? '确认并继续' : '确认')+'</button></div></div>';
+  const entries = words.map(w=>{
+    const row = current.rowFor(w);
+    const line = document.createElement('div');
+    const candidates = row?.candidates || (dict?.senseLines(w.base)||[]).flatMap(l=>l.items.map(text=>({...l,text})));
+    const item = senseOf(w);
+    const block = {w,line,item};
+    line.innerHTML = '<b>'+esc(w.base)+'</b><p>'+esc(row?.fullContext || row?.context || '本文未出现该词，请按所需含义填写。')+'</p>'+
+      '<div class="sense-options">'+candidates.map(c=>'<button type="button">'+esc(c.abbr+' '+c.text)+'</button>').join('')+'</div>'+
+      '<input maxlength="12" aria-label="词性" placeholder="词性"><input maxlength="40" aria-label="'+esc(w.base)+' 的语境义" placeholder="填写语境义">';
+    const [pos,input] = line.querySelectorAll('input');
+    pos.value = item.abbr || posZh(item.pos);
+    if(!continueAfter && item.source)input.value=item.items[0]||'';
+    const choices=document.createElement('select');
+    choices.setAttribute('aria-label','选择词性');
+    choices.innerHTML='<option value="">选择词性</option>'+Object.entries(POS_ABBR_UI)
+      .filter(([k,label])=>label && k!=='np').map(([k,label])=>'<option value="'+k+'">'+label+'</option>').join('');
+    choices.value=normalizePos(pos.value);
+    pos.addEventListener('input',()=>{choices.value=normalizePos(pos.value)});
+    choices.onchange=()=>{
+      if(!choices.value)return;
+      const hit=candidates.find(c=>c.pos===choices.value);
+      pos.value=hit?.abbr || posZh(choices.value);
+      if(hit)input.value=hit.text;
+      input.focus();
+    };
+    line.querySelector('.sense-options').before(choices);
+    line.querySelectorAll('button').forEach((button,i)=>button.onclick=()=>{
+      input.value = candidates[i].text;
+      pos.value = candidates[i].abbr;
+      choices.value=candidates[i].pos;
+      input.focus();
+    });
+    dialog.querySelector('.sense-list').append(line);
+    return {...block,pos,input,candidates};
+  });
+  const finish = async retry=>{
+    if (review!==current) { dialog.close(); return; }
+    const missing = entries.find(e=>!e.input.value.trim() && !senseOf(e.w).source);
+    if (missing && !retry) { missing.input.focus(); notify('请为 '+missing.w.base+' 选择或填写语境义。'); return; }
+    for (const {w,pos,input,candidates,item} of entries) {
+      const text = input.value.trim();
+      if (!text) continue;
+      const abbr = pos.value.trim();
+      const choice = candidates.find(c=>c.text===text && c.abbr===abbr);
+      const tag = normalizePos(abbr) || item.pos;
+      const items=tag===item.pos ? item.items : candidates.find(c=>c.pos===tag)?.items || [];
+      const next=promote(choice || {text,abbr:abbr||posZh(tag),pos:tag,items},'manual');
+      recordVersion('w',w,snapshotEntry('w',w),next,'manual');
+      w.pos=w.contextSense.pos;
+      delete w.restoredOn;
+      AI.forced.delete(w.base);
+    }
+    dialog.close();
+    if(!continueAfter && words.length===1 && !retry){
+      lightKey=words[0].base;
+      state.focus={kind:'w',key:lightKey};
+    }
+    renderRail();
+    saveDraftNow();
+    if (retry) await aiStatus();
+    if (review!==current) return;
+    if (retry) await current.flush(true);
+    if(continueAfter && review===current)enterExam();
+  };
+  dialog.querySelector('[data-close]').onclick=()=>dialog.close();
+  dialog.querySelector('[data-retry]').onclick=()=>finish(true);
+  dialog.querySelector('[data-accept]').onclick=()=>finish(false);
+  dialog.onclose=()=>dialog.remove();
+  dismissNotice();
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
+let entering=false;
+// A saved exam can override meanings without replacing the selection draft.
+function withExamWords(sheet){
+  if(!sheet.historyId)return sheet;
+  const saved=getHistory(sheet.historyId)?.payload;
+  if(!saved||saved.source!==sheet.source)return sheet;
+  const overrides=new Map(saved.words?.filter(w=>w.selectionWord).map(w=>[w.selectionWord.base,w]));
+  if(!overrides.size)return sheet;
+  const words=sheet.words.map(w=>{
+    const edited=overrides.get(w.base);
+    if(!edited)return w;
+    return {...edited,uid:w.uid,selectionWord:w};
+  });
+  return {...sheet,words};
+}
+async function enterExam(){
+  if(entering||!view.active)return;
+  if(!hasSomethingToKeep()){tip('请先选择要考查的内容');return}
+  entering=true;
   try {
-    sessionStorage.setItem('sheet-v1', JSON.stringify(sheet));
-    // 从选词台重新生成，就等于换了一份内容：上一次的考查编辑作废
-    sessionStorage.removeItem('exam-v1');
+  const pending=review?.flush();
+  await Promise.allSettled([pending,...sentenceJobs,...[...state.phrases.values()].filter(phrasePending).map(p=>resolvePhrases([p],callAi))]);
+  if(!view.active)return;
+  const snapshot=snapshotDraft();
+  saveSelectDraft(snapshot);
+  const sheet=withExamWords(snapshot.payload);
+  try {
+    const old=readJSON(sessionStorage,'exam-v1');
+    if(!old || old.usageId!==sheet.usageId || (old.historyId||'')!==(sheet.historyId||'') ||
+       old.selection!==selectionKey(sheet)){
+      sessionStorage.setItem('sheet-v1', JSON.stringify(sheet));
+      const restored=getHistory(sheet.historyId)?.payload?.examDraft;
+      if(restored && restored.usageId===sheet.usageId && restored.source===sheet.source &&
+         restored.selection===selectionKey(sheet)) {
+        sessionStorage.setItem('exam-v1',JSON.stringify({...restored,historyId:sheet.historyId,sourceStyles:sheet.sourceStyles,printTitle:sheet.printTitle}));
+      } else sessionStorage.removeItem('exam-v1');
+    }
   } catch {
     tip('浏览器存不下这份清单，先少选一些');
     return;
   }
-  location.href = '/public/exam.html';
-});
+  prepareExam(sheet.usageId);
+  await view.go('/public/exam.html');
+  }finally{entering=false}
+}
 
 function resetFix() {
+  fix.usageId = newUsageId();
   fix.busy = false;
   fix.original = '';
   fix.result = '';
   fix.changes = [];
   fix.skip = false;
-  const st = $('fix-state');
-  st.textContent = '';
-  st.classList.remove('err');
   $('fix-undo').hidden = true;
 }
 
 function setFixState(text, isErr) {
-  const st = $('fix-state');
-  st.textContent = text || '';
-  st.classList.toggle('err', Boolean(isErr));
+  notify(text, isErr ? 5000 : 3200);
 }
 
 async function correctText(text) {
@@ -1799,95 +2790,186 @@ async function correctText(text) {
     return null;
   }
   fix.busy = true;
+  $('src').contentEditable='false';
+  $('edit-cancel').disabled=true;
   $('fix').disabled = true;
   $('ok').disabled = true;
   setFixState('正在纠错…');
   try {
-    const r = await callAi({ task: 'correct', text });
+    const r = await callAi({ task: 'correct', text }, fix.usageId);
     const data = r && r.data;
     if (!data || typeof data.text !== 'string' || !data.text.trim()) throw new Error('模型没有返回可用的文本');
     const before = text;
     const after = data.text.trim();
-    fix.original = before;
-    fix.result = after;
-    fix.changes = Array.isArray(data.changes) ? data.changes : [];
-    $('src').value = after;
+
+    const styles=editor.read().styles;
+    const lines=after.split(/\n+/).filter(x=>x.trim());
+    if(lines.length!==styles.length)throw new Error('纠错改变了分段，已保留原文');
+    fix.original=before;
+    fix.changes=Array.isArray(data.changes)?data.changes:[];
+    const parts=before.split(/(\n+)/);
+    let i=0;
+    fix.result=parts.map(part=>part.trim()?lines[i++].trim():part).join('');
+    editor.write(fix.result,styles);
     $('fix-undo').hidden = after === before;
     setFixState(after === before ? '没发现明显错误' : '已修正 ' + fix.changes.length + ' 处，可撤销');
-    return after;
+    return fix.result;
   } catch (err) {
     setFixState(String(err && err.message || err).slice(0, 120), true);
     return null;
   } finally {
     fix.busy = false;
+    $('src').contentEditable='true';
+    $('edit-cancel').disabled=false;
     $('fix').disabled = false;
     $('ok').disabled = false;
   }
 }
 
-function openTextDialog() {
-  $('src').value = state.doc ? state.doc.text : '';
+const editor = mountSourceEditor($('src'), $('edit-bar'), view.signal);
+const editPanel = $('source-editor');
+let editMode = '', originalRows, blankRequested = false;
+function beginEdit(mode, blank) {
+  if (following) setFollowing(false);
   resetFix();
-  if (AI.configured === false) setFixState('还没配置 AI：不会纠错，直接分析', true);
-  else if (AI.configured) setFixState('已配置 AI：点「分析」时会先自动纠错');
-  $('dlg').showModal();
+  dismissNotice();
+  editMode = mode;
+  editPanel.hidden = false;
+  scrollEl.hidden = true;
+  railEl.inert = true;
+  $('level-face').disabled=true;
+  editor.write(blank ? '' : state.doc?.text || '', blank ? [] : state.sourceStyles);
+  originalRows = editor.read();
+  $('src').scrollTop=0;
+  $('src').focus();
+  if (AI.configured) setFixState('分析前将自动纠错');
 }
-
-$('swap').addEventListener('click', openTextDialog);
-
-$('text-help').addEventListener('click', () => {
-  const tipEl = $('ocr-tip');
-  tipEl.hidden = !tipEl.hidden;
-  $('text-help').setAttribute('aria-expanded', String(!tipEl.hidden));
+function openTextEditor(blank=false) {
+  if(editMode){$('src').focus();return}
+  if(entering || $('edit-choice').open)return;
+  const example = [greetingText,storyText].includes(state.doc?.text);
+  if(!example && (state.doc?.text || state.custom?.length)) {
+    blankRequested=blank;
+    $('edit-choice').returnValue='cancel';
+    $('edit-choice').showModal();
+  } else beginEdit('new',true);
+}
+$('edit-choice').addEventListener('close',()=>{
+  const mode=$('edit-choice').returnValue;
+  if(mode==='keep'||mode==='replace')beginEdit(mode,blankRequested);
 });
-
-$('fix').addEventListener('click', () => correctText($('src').value.trim()));
-
-$('fix-undo').addEventListener('click', () => {
-  if (!fix.original) return;
-  $('src').value = fix.original;
-  fix.result = '';
-  fix.changes = [];
-  fix.skip = true;
-  $('fix-undo').hidden = true;
-  setFixState('已撤销，回到原文');
+function endEdit() {
+  editMode='';
+  editPanel.hidden=true;
+  scrollEl.hidden=false;
+  railEl.inert=false;
+  $('level-face').disabled=false;
+  scheduleRepaint();
+}
+$('edit-cancel').onclick=()=>{if(!fix.busy)endEdit()};
+$('swap').addEventListener('click', () => openTextEditor());
+view.listen(document,'click',e=>{
+  if(e.target.closest('.pagenav-home') && !e.metaKey && !e.ctrlKey && !e.shiftKey){
+    e.preventDefault();
+    if(!view.loading)openTextEditor(true);
+  }
+},true);
+view.listen(document,'keydown',e=>{
+  if(!editMode || document.querySelector('dialog[open]') || e.isComposing)return;
+  if(e.key==='Escape' && !fix.busy)endEdit();
+  if(e.key==='Enter' && (e.metaKey||e.ctrlKey)){e.preventDefault();$('ok').click()}
 });
-
-$('src').addEventListener('input', () => {
-  // 用户一动手改，就不沿用上次的纠错结果；撤销后重新输入也重新允许自动纠错。
-  fix.skip = false;
-  if (fix.result && $('src').value !== fix.result) {
-    fix.result = '';
-    fix.changes = [];
-    $('fix-undo').hidden = true;
-    setFixState('');
+$('fix').onclick=()=>correctText(editor.read().text);
+$('fix-undo').onclick=()=>{
+  if(!fix.original || fix.busy)return;
+  editor.write(fix.original,editor.read().styles);
+  fix.result='';
+  fix.skip=true;
+  $('fix-undo').hidden=true;
+};
+$('src').addEventListener('input',()=>{
+  fix.skip=false;
+  if(fix.result && editor.read().text!==fix.result){
+    fix.result='';
+    $('fix-undo').hidden=true;
   }
 });
 
-$('ok').addEventListener('click', async (e) => {
-  e.preventDefault();
-  if (fix.busy) return;
-  let text = $('src').value.trim();
+$('ok').addEventListener('click', async () => {
+  if (fix.busy || !editMode || view.loading) return;
+  let {text,styles}=editor.read();
   if (!text) { setFixState('先粘贴一段英文文本', true); $('src').focus(); return; }
-  let fixedCount = 0;
-  // 已经配了 Key 就自动纠正；用户刚撤销过或已经纠过这段就不重复调用。
-  if (AI.configured === null) await aiStatus();
-  if (AI.configured && !fix.skip && text.length >= 20 && fix.result !== text) {
-    const before = text;
-    $('ok').textContent = '纠错中…';
-    const after = await correctText(text);
-    $('ok').textContent = '分析';
-    if (after && after !== before) { fixedCount = (fix.changes || []).length; text = after; }
-    if (!after) text = before;
+  const unchanged=editMode!=='new' && text===originalRows.text;
+  if(unchanged && String(styles)===String(originalRows.styles)){endEdit();return}
+  if(!unchanged && AI.configured && !fix.skip && text.length>=20 && fix.result!==text){
+    $('ok').textContent='纠错中…';
+    const result=await correctText(text);
+    $('ok').textContent='分析';
+    if(!view.active || !editMode)return;
+    if(result)text=result;
   }
-  $('dlg').close();
-  boot(text);
+  if(unchanged)text=state.doc.text;
+  const keep=editMode==='keep';
+  let id='', title;
+  try {
+    const parent=keep ? archiveCurrent() : null;
+    if(keep && !parent)throw Error('未能保存原稿');
+    if(keep || editMode==='replace'){
+      const prior=getHistory(draftHistId);
+      const payload=unchanged ? withExamWords(buildSheet()) : {
+        v:1,source:text,usageId:fix.usageId,createdAt:new Date().toISOString(),
+        freq:state.freq,words:[],phrases:[],sentences:[],custom:[]
+      };
+      payload.sourceStyles=styles;
+      title=keep ? (parent.title.slice(0,110)+' · 修订稿') : prior?.title || deriveTitle(payload);
+      if(keep)payload.createdAt=new Date().toISOString();
+      if(unchanged && prior?.payload.examDraft)payload.examDraft=prior.payload.examDraft;
+      const rec=saveHistory({id:keep?'':draftHistId,title,payload,branchOf:parent?.id});
+      id=rec.id;
+      historyDrawer.refresh();
+    }
+  } catch(err) {
+    tip('未能保存，编辑内容仍在：'+err.message);
+    return;
+  }
+  endEdit();
+  draftHistId=id;
+  historyDrawer.setCurrent(id);
+  if(unchanged) {
+    state.sourceStyles=styles;
+    applySourceStyles();
+    if(keep)state.createdAt=getHistory(id).payload.createdAt;
+  } else boot(text,fix.usageId,false,styles);
+  if(title)state.printTitle=title;
+  // 刷新时优先恢复刚保存的文稿，不再重复打开来源链接。
+  if(location.search)history.replaceState(history.state,'',location.pathname);
   saveDraftNow();
-  if (fixedCount) tip('AI 已修正 ' + fixedCount + ' 处，接着选词');
+  if(keep)tip('已保留原稿，正在使用修订稿');
 });
-
-function boot(text) {
+function boot(text,id,restored=false,styles=[]) {
+  state.sourceStyles=Array.isArray(styles)?styles:[];
+  if (following) setFollowing(false);
+  state.printTitle = null; state.note=''; state.custom=[]; state.createdAt=null;state.savedExam=null;
+  state.auto.clear();
+  AI.grammar.clear();AI.tr.clear();AI.pendingT.clear();AI.pendingS.clear();AI.missT.clear();AI.missS.clear();
+  AI.pendingG.clear();AI.missG.clear();tries.clear();
+  sentenceJobs.clear();
+  review?.dispose();
+  AI.forced.clear();
+  if (picker.open) closePicker();
+  occurrences.clear();
   state.doc = tokenizeDocument(text, { dict });
+  for(const t of state.doc.tokens)if(t.kind==='word'){
+    if(!occurrences.has(t.base))occurrences.set(t.base,[]);
+    occurrences.get(t.base).push(t.gi);
+  }
+  review = createReview({
+    doc: state.doc, dict,
+    selected: () => [...state.words.values()].filter(w=>!AI.forced.has(w.base)).flatMap(reviewTargets),
+    available: () => reviewOnline,
+    changed: () => { laterRail(); queueDraftSave(); },
+  });
+  lightKey='';
   state.words.clear();
   state.phrases.clear();
   state.sentences.clear();
@@ -1895,11 +2977,12 @@ function boot(text) {
   state.focus = null;
   state.bands = new Set();
   ctxCache.clear();
-  usage.tokens = 0; usage.cost = 0; usage.calls = 0; usage.priced = true;
+  usageId = useArticle(id);
   renderAi();
   syncSeg();
   renderDoc();
-  renderRail();
+  decorateWelcome();
+  if (!restored) { repaintMarks(); renderRail(); }
   scrollEl.scrollTop = 0;
 }
 
@@ -1916,7 +2999,11 @@ function seedShowcase() {
   const pi = text.toLowerCase().indexOf('by the end of');
   if (pi >= 0) {
     const gis = state.doc.tokens.filter((t) => t.start >= pi && t.end <= pi + 'by the end of'.length).map((t) => t.gi);
-    if (gis.length) { state.phrases.set('by the end of', { text: text.slice(pi, pi + 13), gis }); remember('p', 'by the end of'); }
+    if (gis.length) {
+      const p = preparePhrase(state.doc, { text: text.slice(pi, pi + 13), gis });
+      state.phrases.set(phraseKey(p), p);
+      remember('p', phraseKey(p));
+    }
   }
   const si = text.toLowerCase().indexOf('people who generate');
   if (si >= 0) {
@@ -1932,10 +3019,11 @@ function seedShowcase() {
 // 当前这一份在历史里的 id：有 id 再存就是覆盖，不会多出一条
 let draftHistId = '';
 
-const historyDrawer = mountHistoryDrawer({
+const historyDrawer = view.drawer = mountHistoryDrawer({
   onPick(item) { openHistoryItem(item); },
   canKeep: hasSomethingToKeep,
   onCreate(kind) {
+    if(editMode){tip("请先分析或取消编辑");return}
     if (kind === 'keep') {
       try {
         archiveCurrent();
@@ -1949,14 +3037,63 @@ const historyDrawer = mountHistoryDrawer({
   },
 });
 
+// 浏览器后退可能直接恢复缓存的页面，不能用旧编号覆盖刚保存的草稿。
+view.leave = () => {
+  stopDivider();
+  stopRows();
+  view.docSize=[docEl.offsetWidth,docEl.offsetHeight,getComputedStyle(docEl).fontSize];
+  if(paintFrame || reflowTimer){
+    view.repaint=true;
+    cancelAnimationFrame(paintFrame);
+    clearTimeout(reflowTimer);
+    paintFrame=reflowTimer=0;
+  }
+  clearTimeout(draftTimer);
+  mixLight();
+  dock.closeAll();
+  saveDraftNow();
+};
+view.resume = resized => {
+  const [w,h,font]=view.docSize;
+  observedSize=null;
+  if(resized || view.repaint || w!==docEl.offsetWidth || h!==docEl.offsetHeight || font!==getComputedStyle(docEl).fontSize){
+    view.repaint=false;
+    repaintMarks();
+  }
+
+  renderAi();
+  refreshLight();
+  restoreMeta();
+};
+view.listen(window,'pageshow', e => { if(e.persisted)restoreMeta(); });
+function restoreMeta() {
+  const p = loadSelectDraft()?.payload;
+  if (!p || p.usageId !== usageId) return;
+  draftHistId = p.historyId || '';
+  state.printTitle = p.printTitle; state.note=p.note; state.custom=p.custom||[];
+  historyDrawer.setCurrent(draftHistId);
+  let updated=false;
+  for(const [kind,rows,values] of [['p',p.phrases,state.phrases],['s',p.sentences,state.sentences]]){
+    for(const row of rows||[]){
+      if(!row.versions?.entry)continue;
+      const w=[...values.values()].find(x=>x.text===row.text && (row.sentenceKey==null||x.key===row.sentenceKey));
+      if(w){w.versions=row.versions;installVersion(kind,w,{...row,source:row.contextSource});updated=true}
+    }
+  }
+  if(updated)renderRail();
+}
+
 function hasSomethingToKeep() {
-  return state.words.size + state.phrases.size + state.sentences.size > 0;
+  return state.words.size + state.phrases.size + state.sentences.size + (state.custom?.length||0) > 0;
 }
 
 // 「保留并存档」：把选词台这一刻的状态写成一份历史记录，标题跟清单页一致
 function archiveCurrent() {
-  const payload = buildSheet();
-  const rec = saveHistory({ id: draftHistId, title: deriveTitle(payload), payload });
+  const payload = withExamWords(buildSheet());
+  const exam=readJSON(sessionStorage,'exam-v1');
+  if(exam && exam.usageId===payload.usageId && (exam.historyId||'')===draftHistId &&
+     exam.source===payload.source && exam.selection===selectionKey(payload))payload.examDraft=exam;
+  const rec = saveHistory({ id: draftHistId, title: payload.printTitle || deriveTitle(payload), payload });
   if (!rec) return null;
   draftHistId = rec.id;
   historyDrawer.setCurrent(rec.id);
@@ -1965,6 +3102,7 @@ function archiveCurrent() {
 }
 
 function openHistoryItem(item) {
+  if(editMode){tip("请先分析或取消编辑");return}
   if (!item || !item.id) return;
   try {
     const got = getHistory(item.id);
@@ -1980,67 +3118,36 @@ function openHistoryItem(item) {
   }
 }
 
-// 翻页：先把纸压暗、向左轻转，240ms 后换内容，再从右侧翻回来
+// 先更新内容，再淡入。点击另一条历史时取消上一段动画，避免旧计时器覆盖新选择。
+let turn;
 function flipTo(fn) {
-  const paper = document.querySelector('.paper');
-  if (!paper || paper.classList.contains('flip-out') || paper.classList.contains('flip-in')) {
-    fn();
-    return;
+  turn?.cancel();
+  fn();
+  if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    turn = scrollEl.animate([{ opacity: .45, transform: 'translateX(8px)' },
+      { opacity: 1, transform: 'none' }], { duration: 180, easing: 'ease-out' });
   }
-  paper.classList.add('flip-out');
-  setTimeout(() => {
-    try { fn(); } finally {
-      paper.classList.remove('flip-out');
-      paper.classList.add('flip-in');
-      setTimeout(() => paper.classList.remove('flip-in'), 480);
-    }
-  }, 240);
 }
 
 // 在原文里找回短语位置；带省略号的短语（take … into account）按头尾两段定位
-function phraseInDoc(text) {
-  const src = state.doc ? state.doc.text : '';
-  const hay = src.toLowerCase();
-  const raw = String(text || '').trim();
-  if (!raw) return null;
-  let start = hay.indexOf(raw.toLowerCase());
-  let headText = raw;
-  let tailText = '';
-  if (start < 0 && /…|\.{3}/.test(raw)) {
-    const parts = raw.split(/\s*(?:…|\.{3})\s*/).filter(Boolean);
-    if (parts.length >= 2) {
-      headText = parts[0];
-      tailText = parts[parts.length - 1];
-      start = hay.indexOf(headText.toLowerCase());
-    }
+function phraseInDoc(text, gap) {
+  const saved = restoreSelection(state.doc, text, gap);
+  if (saved) return saved;
+  if (/…|\.{3}/.test(text)) {
+    const found = restoreGap(state.doc.tokens, text, gap);
+    if (found) return found;
   }
+  const start = state.doc.text.toLowerCase().indexOf(text.toLowerCase());
   if (start < 0) return null;
-  let end = start + headText.length;
-  if (tailText) {
-    const t = hay.indexOf(tailText.toLowerCase(), end);
-    if (t < 0) return null;
-    end = t + tailText.length;
-  }
-  const gis = [];
-  let head = 0;
-  let tail = 0;
-  for (const t of state.doc.tokens) {
-    if (t.end <= start || t.start >= end) continue;
-    if (t.kind === 'word') {
-      gis.push(t.gi);
-      if (tailText) {
-        if (t.end <= start + headText.length) head++;
-        if (t.start >= end - tailText.length) tail++;
-      }
-    }
-  }
-  return gis.length ? { gis, head, tail } : null;
+  const gis = state.doc.tokens.filter(t => t.kind === 'word' && t.end > start &&
+    t.start < start + text.length).map(t => t.gi);
+  return gis.length ? { gis } : null;
 }
 
 // 把一份清单数据装回选词台：原文重新分词，再按 base / 原文片段重建选中态。
 // 历史归档和会话草稿都走这里，区别只在「要不要重新分词、要不要提示」。
 function applyPayload(payload, { announce = true, skipBoot = false } = {}) {
-  if (!payload || !payload.source) { if (announce) tip('这份清单没有原文，打不开'); return false; }
+  if (!payload || (!payload.source && !payload.custom?.length)) { if (announce) tip('这份清单没有原文，打不开'); return false; }
   // 同一页里翻历史，段落/句子的 key 会重复：先清掉上一页的语法与译文，防串页
   AI.grammar.clear();
   AI.tr.clear();
@@ -2048,22 +3155,42 @@ function applyPayload(payload, { announce = true, skipBoot = false } = {}) {
   AI.pendingT.clear();
   AI.missS.clear();
   AI.missT.clear();
-  if (!skipBoot) boot(payload.source);
+  if(freqSource(payload.freq))state.freq=payload.freq;
+  if (!skipBoot) boot(payload.source,payload.usageId,true,payload.sourceStyles);
+  state.savedExam=Array.isArray(payload.marks)?payload:null;
+  state.printTitle = payload.printTitle || payload.title;
+  state.note = payload.note || '';
+  state.custom = payload.custom || [];
+  state.createdAt = payload.createdAt;
   // 清单自带词频来源：翻历史或退回草稿时按它恢复，纸面符号与右栏词频行才对得上
   if (freqSource(payload.freq)) state.freq = String(payload.freq);
   syncSeg();
 
-  for (const w of payload.words || []) {
+  for (const savedWord of payload.words || []) {
+    const w=savedWord.selectionWord||savedWord;
     const base = String(w.base || '').trim();
     if (!base) continue;
     const gis = occurrencesOfBase(base);
     const first = gis.length ? state.doc.tokens[gis[0]] : null;
-    const pos = (dict && dict.abbrPos && dict.abbrPos(w.abbr)) || w.pos || (first && first.pos) || '?';
+    const pos = (!gis.length && w.via && !["manual","dictionary"].includes(w.contextSource) && dict?.posOf(base)) || normalizePos(w.abbr) || normalizePos(w.pos) || (first && first.pos) || '?';
     const via = w.via && w.via.from ? { rel: w.via.rel || 'r', from: String(w.via.from) } : null;
-    state.words.set(base, { base, pos, gis, via });
+    const gi = gis.includes(w.gi) ? w.gi : gis[0];
+    const contextSense = (w.contextSource==='manual' || w.contextSource==='dictionary' && !gis.length || gis.length && ['ai','local'].includes(w.contextSource)) && w.items?.length
+      ? { items:w.knowledge?.length?w.knowledge.filter(k=>k.pos===pos).map(k=>k.definition):w.items, abbr:w.abbr, pos, source:w.contextSource } : null;
+    const restoredOn = contextSense && (payload.mergedExam || payload.marks) && Array.isArray(w.on) ? w.on : null;
+    // 同一份旧草稿的补义可临时展示，不能拿全局同名单词缓存当本句的语境义。
+    const previousGloss = !contextSense && gis.length && w.items?.length && !dict?.has(base)
+      ? {abbr:w.abbr, pos, items:w.items, shown:w.items, ai:Boolean(w.ai), more:0, open:true} : null;
+    const occurrenceSenses={};
+    for(const index of gis){
+      const value=w.occurrenceSenses?.[index];
+      if(value?.items?.length && Array.isArray(value.items) && value.items.every(x=>typeof x==='string'))
+        occurrenceSenses[index]={...value,pos:normalizePos(value.pos)||normalizePos(value.abbr)};
+    }
+    state.words.set(base, { base, pos, gis, gi, via, curated:w.curated,knowledge:w.knowledge,removed:w.removed,versions:w.versions,contextSense:contextSense||occurrenceSenses[gi], restoredOn, previousGloss, occurrenceSenses });
     // 词库查不到、或当初由 AI/手工补的释义，翻回来还得有
     const glossText = Array.isArray(w.items) ? w.items.join('；') : '';
-    if (glossText && (w.ai || !(dict && dict.has(base)))) {
+    if ((!w.via || gis.length) && !contextSense && glossText && (w.ai || !(dict && dict.has(base)))) {
       AI.gloss.set(base, { zh: glossText, pos: w.pos || pos || '' });
     }
     if (gis.length) remember('w', base);
@@ -2072,11 +3199,11 @@ function applyPayload(payload, { announce = true, skipBoot = false } = {}) {
   for (const ph of payload.phrases || []) {
     const text = String(ph.text || '').trim();
     if (!text) continue;
-    const found = phraseInDoc(text);
+    const found = phraseInDoc(text, ph.gap);
     if (!found) continue;
-    const key = text.toLowerCase();
-    if (ph.zh) AI.gloss.set(key, { zh: String(ph.zh), pos: '' });
-    state.phrases.set(key, { text, gis: found.gis, head: found.head, tail: found.tail });
+    const p = preparePhrase(state.doc, { ...found, text, versions:ph.versions }, ph);
+    const key = phraseKey(p);
+    state.phrases.set(key, p);
     remember('p', key);
   }
 
@@ -2084,7 +3211,8 @@ function applyPayload(payload, { announce = true, skipBoot = false } = {}) {
     const text = String(s.text || '').trim();
     if (!text) continue;
     let at = state.doc.text.indexOf(text);
-    let first = at >= 0 ? state.doc.tokens.find((t) => t.start === at && t.kind === 'word') : null;
+    // 带引号或括号的句子起点可能是标点，取匹配范围内的首词。
+    let first = at >= 0 ? state.doc.tokens.find(t => t.start >= at && t.start < at + text.length && t.kind === 'word') : null;
     if (!first) {
       // 句子在清单里可能被截断：拿前几个词去正文里对齐
       const keyWords = text.split(/\s+/).slice(0, 6).filter(Boolean);
@@ -2093,8 +3221,13 @@ function applyPayload(payload, { announce = true, skipBoot = false } = {}) {
       if (idx >= 0) first = state.doc.tokens.find((t) => t.start === idx && t.kind === 'word');
     }
     if (!first) continue;
-    const sent = sentenceAt(first.gi);
+    let sent = sentenceAt(first.gi);
+    if(s.sentenceKey){
+      const [p,i]=s.sentenceKey.split(':').map(Number), original=state.doc.paragraphs[p]?.sentences[i];
+      if(original?.text.trim()===text)sent=sentenceAt(original.tokens[0].gi);
+    }
     if (!sent) continue;
+    sent.versions=s.versions;sent.source=s.contextSource;
     if (s.grammar) AI.grammar.set(sent.key, normalizeGrammar(s.grammar, sent.text));
     if (s.zh) AI.tr.set(sent.key, String(s.zh));
     state.sentences.set(sent.key, sent);
@@ -2116,6 +3249,7 @@ function restorePayload(payload) {
   return applyPayload(payload);
 }
 
+view.loading=true;
 (async () => {
   const q = new URLSearchParams(location.search);
   const text = q.get('text') || '';
@@ -2124,23 +3258,53 @@ function restorePayload(payload) {
   const histId = q.get('hist') || '';
   visit('select');
   // 抽屉先挂好（历史那颗按钮已经绑上监听），再把按钮搬进左上角的导航栈
-  mountPageNav({ active: 'select' });
+  mountPageNav({active:'select'});
+  view.guard=e=>{
+    if(editMode){e.preventDefault();tip("请先分析或取消编辑");return}
+    if(e.target.closest('a[href="/public/exam.html"]')){e.preventDefault();enterExam()}
+  };
   // 只有「一个参数都没带」才算退回上一页；带 text/new/showcase/bands 都是要开新内容
   const wantsNew = Boolean(isNew || histId || text || showcase || q.get('bands') || q.get('mode') || q.get('src'));
   if (isNew && !text) clearSelectDraft();
   const draft = wantsNew ? null : loadSelectDraft();
   aiLoad();
-  await Promise.all([loadDict(), aiStatus()]);
+  const paste = q.has('paste') || isNew;
+  const empty = !draft?.text && !text && !histId && !showcase && !draft?.payload?.custom?.length;
+  if (empty) {
+    welcome.hidden=false;
+    greet();
+    docEl.textContent=greetingText;
+  }
+  if (paste || empty) {
+    $('ok').disabled = true;
+    $('fix').disabled = true;
+
+    if(q.has('paste')) history.replaceState(null, '', location.pathname);
+  }
+  if(draft?.text || text){
+    docEl.classList.add('loading-text');
+    docEl.textContent=draft?.text||text;
+  }
+  const status = aiStatus();
+  await loadDict();
+  docEl.classList.remove('loading-text');
+  if (paste || empty) {
+    await status;
+    $('ok').disabled = false;
+    $('fix').disabled = false;
+
+  }
   // 来源优先级：URL ?src= > 上次用过的 > 默认高考；草稿里的来源在 restoreDraft 里再覆盖一次
   const wantSrc = q.get('src') || readJSON(localStorage, SRC_KEY, '');
   if (freqSource(wantSrc)) state.freq = String(wantSrc);
     syncSeg();
-  boot(text || (showcase ? DEMO_TEXT : ''));
-  if (draft) {
+  if (empty) loadExample();
+  else if (!draft && !histId) boot(text || (showcase ? DEMO_TEXT : ''));
+  if (draft && !empty) {
     // 从考查/清单退回来：原文、选中态、档位、考试词表都按上次的样子还原
     restoring = true;
     try { restoreDraft(draft); } finally { restoring = false; }
-    $('tip').textContent = '已回到上次的选词';
+    if (!paste && draft.text) tip('已回到上次的选词');
   }
   // ?mode=mid 单档；?bands=low,out 多个档位叠加（截图与回归用）
   const pick = (q.get('bands') || q.get('mode') || '').split(',').filter((m) => MODES.has(m));
@@ -2150,18 +3314,20 @@ function restorePayload(payload) {
     // 从考查/清单页点历史条目回来：直接打开那一页，不走草稿
     const item = getHistory(histId);
     if (item && item.payload) {
+      item.payload.title=item.title;
       restoring = true;
       try { restorePayload(item.payload); } finally { restoring = false; }
       draftHistId = histId;
       historyDrawer.setCurrent(histId);
       queueDraftSave();
     } else {
-      $('tip').textContent = '这份记录不在这台设备上了';
+      tip('这份记录不在这台设备上了');
     }
   }
-  if (!state.doc.tokens.length) {
-    $('tip').textContent = '粘贴一段英文文本，开始选词';
-    setTimeout(() => { if (!state.doc.tokens.length) openTextDialog(); }, 120);
-  }
-  setTimeout(() => $('tip').classList.add('hide'), 5200);
-})();
+  if (view.active && !state.doc && !state.custom?.length) loadExample();
+  if (paste) openTextEditor(true);
+})().finally(()=>{view.loading=false});
+
+view.listen(window,'folio-title',({detail})=>{if(detail.id===draftHistId)state.printTitle=detail.title});
+view.listen(window,'folio-settings-return',()=>aiStatus());
+}

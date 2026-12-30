@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="theme-color" content="#fbf8f3" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-title" content="Folio" />
+<link rel="manifest" href="/manifest.webmanifest" />
+<link rel="apple-touch-icon" href="/public/icons/apple-touch-icon.png" />
+<link rel="icon" type="image/png" sizes="32x32" href="/public/icons/icon-32.png" />
+<title>语文工作台 · Folio</title>
+<link rel="stylesheet" href="/public/folio-design.css" />
+<link rel="stylesheet" href="/public/subjects.css" />
+<link rel="stylesheet" href="/public/chinese.css" />
+</head>
+<body class="zh-page">
+<a class="skip-link" href="#zh-doc">跳到原文</a>
+
+<header class="zh-head">
+  <a class="zh-back" href="/subject/h_chinese/">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H6M11 6.5 5.5 12 11 17.5"/></svg>
+    <span>语文</span>
+  </a>
+  <a class="brand brand--small" href="/" aria-label="Folio 首页">
+    <img class="brand-mark" src="/public/icons/folio-mark.svg" width="28" height="28" alt="" />
+    <span class="brand-name">Folio</span>
+  </a>
+  <div class="zh-head-actions">
+    <span class="zh-ai" id="zh-ai">AI 未配置</span>
+    <a class="zh-link" href="/public/ai.html">AI 服务</a>
+    <button class="zh-link" id="zh-cards-open" type="button">卡片 <span id="zh-card-count">0</span></button>
+  </div>
+</header>
+
+<main class="zh-main">
+  <section class="zh-sheet" aria-labelledby="zh-title">
+    <header class="zh-intro">
+      <p class="eyebrow">语文 · 工作台</p>
+      <h1 id="zh-title">从一段文字开始。</h1>
+      <p class="lede" id="zh-lede">粘贴课文、题目或任意中文材料。选中字、词、句，右边把语境里的意思拆开。</p>
+      <div class="zh-toolbar">
+        <button class="zh-button" id="zh-open" type="button">粘贴文本</button>
+        <button class="zh-quiet" id="zh-sample" type="button">看示例</button>
+        <span class="zh-stats" id="zh-stats"></span>
+      </div>
+    </header>
+
+    <div class="zh-doc-wrap" id="zh-wrap">
+      <div class="zh-doc" id="zh-doc" tabindex="0" aria-label="待分析原文"></div>
+      <div class="zh-sel-layer" id="zh-sel-layer" aria-hidden="true"></div>
+      <div class="zh-empty" id="zh-empty">
+        <p class="zh-empty-title">还没有材料</p>
+        <p class="zh-empty-text">把一段课文贴进来。这里不重写原文，只给字词句加解释。</p>
+        <button class="zh-button" id="zh-empty-open" type="button">粘贴一段</button>
+      </div>
+    </div>
+
+    <footer class="zh-foot">
+      <span>选中后按「分析」</span>
+      <span id="zh-sel-status">未选中</span>
+    </footer>
+  </section>
+
+  <aside class="zh-rail" id="zh-rail" aria-label="分析结果">
+    <header class="zh-rail-head">
+      <div>
+        <p class="eyebrow">分析</p>
+        <h2 id="zh-rail-title">选中一处</h2>
+      </div>
+      <button class="zh-icon-btn" id="zh-close-sel" type="button" aria-label="清除选中">×</button>
+    </header>
+
+    <div class="zh-chips" id="zh-chips" role="group" aria-label="分析类型">
+      <button type="button" data-kind="character">字</button>
+      <button type="button" data-kind="lexical">词</button>
+      <button type="button" data-kind="sentence">句</button>
+      <button type="button" data-kind="classical">文言</button>
+      <button type="button" data-kind="appreciation">鉴赏</button>
+    </div>
+
+    <blockquote class="zh-quote" id="zh-quote" hidden>
+      <p id="zh-quote-text"></p>
+      <cite id="zh-quote-meta"></cite>
+    </blockquote>
+
+    <div class="zh-result" id="zh-result" aria-live="polite">
+      <p class="zh-hint">在左边点一个词，或拖选一句话。选中后可以换类型，再点「分析」。</p>
+    </div>
+
+    <div class="zh-rail-actions">
+      <button class="zh-button" id="zh-analyze" type="button" disabled>分析</button>
+      <button class="zh-quiet" id="zh-save" type="button" hidden>存为卡片</button>
+    </div>
+  </aside>
+</main>
+
+<dialog class="zh-dlg" id="zh-dlg" aria-labelledby="zh-dlg-title">
+  <div class="zh-dlg-body">
+    <header class="zh-dlg-head">
+      <div>
+        <p class="eyebrow">新材料</p>
+        <h2 id="zh-dlg-title">粘贴中文文本</h2>
+      </div>
+      <button class="zh-icon-btn" id="zh-dlg-close" type="button" aria-label="关闭">×</button>
+    </header>
+    <label class="zh-label" for="zh-input">原文</label>
+    <textarea id="zh-input" class="zh-input" rows="12" spellcheck="false" placeholder="把课文、语段或题目贴在这里……"></textarea>
+    <p class="zh-dlg-note" id="zh-dlg-note">不联网也能排版和选中；解释需要配置 AI 服务。</p>
+    <div class="zh-dlg-actions">
+      <button class="zh-quiet" id="zh-dlg-sample" type="button">填入示例</button>
+      <span class="zh-spacer"></span>
+      <button class="zh-quiet" id="zh-dlg-cancel" type="button">取消</button>
+      <button class="zh-button" id="zh-dlg-start" type="button">打开</button>
+    </div>
+  </div>
+</dialog>
+
+<div class="zh-drawer-scrim" id="zh-scrim" hidden></div>
+<aside class="zh-drawer" id="zh-cards" aria-labelledby="zh-cards-title" hidden>
+  <header class="zh-drawer-head">
+    <div>
+      <p class="eyebrow">本机</p>
+      <h2 id="zh-cards-title">卡片</h2>
+    </div>
+    <button class="zh-icon-btn" id="zh-cards-close" type="button" aria-label="关闭">×</button>
+  </header>
+  <p class="zh-drawer-hint">只存在这台设备的浏览器里，不会上传。</p>
+  <div class="zh-card-list" id="zh-card-list"></div>
+</aside>
+
+<div class="zh-toast" id="zh-toast" role="status" aria-live="polite" hidden></div>
+
+<script type="module" src="/public/chinese.js"></script>
+<script src="/public/pwa.js" defer></script>
+</body>
+</html>

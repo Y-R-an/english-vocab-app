@@ -150,3 +150,32 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 ```
+
+---
+
+## JMdict（日语词典）
+
+- 项目：https://www.edrdg.org/jmdict/j_jmdict.html
+- 下载：https://github.com/scriptin/jmdict-simplified/releases
+- 使用范围：`src/data/jp-dict.json` 的词条、读音、词性与英文释义；经 `scripts/build-jp-dict.mjs` 与中文释义合并后生成衍生数据
+- 许可证：Creative Commons Attribution-ShareAlike 4.0（CC BY-SA 4.0）
+- 许可全文：https://creativecommons.org/licenses/by-sa/4.0/legalcode
+- 说明：JMdict 由 Electronic Dictionary Research and Development Group（EDRDG）维护。衍生词库继续按 CC BY-SA 4.0 分发。
+
+---
+
+## rrrryf/japanese-learning（JLPT 词表与中文释义）
+
+- 项目：https://github.com/rrrryf/japanese-learning
+- 使用范围：`scripts/sources/jp/jlpt_words.jsonl.gz`、`gloss_zh.jsonl.gz`、`gloss_zh_extra.jsonl.gz` 的源数据，用于 `src/data/jp-dict.json` 的 JLPT 等级与中文释义
+- 许可证：Unlicense
+- 说明：原始数据不随仓库提交；生成后的词库按 JMdict 的 CC BY-SA 4.0 一并分发。
+
+---
+
+## kuromoji（日语分词）
+
+- 项目：https://github.com/takuyaa/kuromoji.js
+- 使用范围：`public/vendor/kuromoji/` 的浏览器端分词器与字典
+- 许可证：Apache License 2.0
+- 许可全文：https://www.apache.org/licenses/LICENSE-2.0

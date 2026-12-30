@@ -2,9 +2,7 @@
 // 这样首页列目录不用把整份 payload 读出来，删一条也不重写全部。
 const INDEX_KEY = 'evs-history-index-v1';
 const ITEM_PREFIX = 'evs-history-item-v1:';
-const MAX_ITEMS = 100;
 
-const esc = (s) => String(s == null ? '' : s);
 const now = () => Date.now();
 
 function store() {
@@ -37,7 +35,7 @@ function readIndex() {
 function writeIndex(list) {
   const ls = store();
   if (!ls) return;
-  ls.setItem(INDEX_KEY, JSON.stringify(list.slice(0, MAX_ITEMS)));
+  ls.setItem(INDEX_KEY, JSON.stringify(list));
 }
 
 function itemKey(id) {
@@ -60,6 +58,8 @@ export function deriveTitle(payload) {
 function publicItem(rec) {
   return {
     id: rec.id,
+    branchOf: rec.branchOf || '',
+    counts: ['words', 'phrases', 'sentences'].map(k => rec.payload[k]?.length || 0),
     title: rec.title || '未命名清单',
     created_at: rec.createdAt || rec.updatedAt || now(),
     updated_at: rec.updatedAt || rec.createdAt || now(),
@@ -90,76 +90,109 @@ export function getHistory(id) {
   try {
     const rec = JSON.parse(ls.getItem(itemKey(String(id))) || 'null');
     if (!rec || !rec.payload) return null;
-    return { id: rec.id, title: rec.title || '未命名清单', created_at: rec.createdAt, updated_at: rec.updatedAt, payload: rec.payload };
+    return { ...publicItem(rec), payload: { ...rec.payload, historyId: rec.id } };
   } catch {
     return null;
   }
 }
 
-function prune(keepId) {
-  const list = readIndex();
-  while (list.length > MAX_ITEMS) {
-    const last = list.pop();
-    if (last && last.id !== keepId) {
-      try { store().removeItem(itemKey(last.id)); } catch { /* 忽略 */ }
-    }
-  }
-  writeIndex(list);
-  return list;
-}
-
-export function saveHistory({ id, title, payload } = {}) {
+export function saveHistory({ id, title, payload, branchOf } = {}) {
   const ls = store();
   if (!ls) throw new Error('这个浏览器不允许本地保存');
   if (!payload) throw new Error('没有内容可保存');
-  const recId = String(id || uid());
-  const old = (() => {
-    try { return JSON.parse(ls.getItem(itemKey(recId)) || 'null'); } catch { return null; }
-  })();
+  const old = getHistory(id);
+  const recId = old?.id || uid();
   const rec = {
     id: recId,
-    title: String(title || (old && old.title) || deriveTitle(payload)).slice(0, 120),
-    createdAt: (old && old.createdAt) || now(),
+    title: String(title || old?.title || deriveTitle(payload)).slice(0, 120),
+    createdAt: old?.created_at || now(),
     updatedAt: now(),
-    payload,
+    branchOf: old?.branchOf || branchOf || '',
+    payload: { ...payload, historyId: recId },
   };
-  const write = () => {
-    ls.setItem(itemKey(recId), JSON.stringify(rec));
-    const list = readIndex().filter((it) => it.id !== recId);
-    list.unshift({ id: recId, title: rec.title, updated_at: rec.updatedAt });
-    writeIndex(list);
-    prune(recId);
-  };
+  const key = itemKey(recId);
+  const previous = ls.getItem(key);
+  const list = readIndex().filter(it => it.id !== recId);
+  list.unshift({ id: recId, title: rec.title, updated_at: rec.updatedAt });
+  // 空间不足时保留所有已有版本，不用删除旧项目来换取写入空间。
   try {
-    write();
-  } catch (err) {
-    // 配额满了：先丢掉最旧的 20 条，再试一次。
-    const list = readIndex();
-    for (const it of list.slice(-20)) {
-      if (it.id === recId) continue;
-      try { ls.removeItem(itemKey(it.id)); } catch { /* 忽略 */ }
+    ls.setItem(key, JSON.stringify(rec));
+    try { writeIndex(list); }
+    catch (err) {
+      if (previous === null) ls.removeItem(key);
+      else ls.setItem(key, previous);
+      throw err;
     }
-    writeIndex(list.slice(0, Math.max(0, list.length - 20)));
-    try { write(); } catch {
-      throw new Error('本地空间不够了，删掉几份旧清单再试');
-    }
+  } catch {
+    throw new Error('无法保存到本地，请检查浏览器存储空间');
   }
   return publicItem(rec);
+}
+
+export function branchHistory(id) {
+  const source = getHistory(id);
+  if (!source) throw new Error('这份记录已不存在');
+  return saveHistory({ title: source.title, payload: source.payload, branchOf: source.id });
 }
 
 export function deleteHistory(id) {
   const ls = store();
   if (!ls || !id) return false;
-  try { ls.removeItem(itemKey(String(id))); } catch { /* 忽略 */ }
-  writeIndex(readIndex().filter((it) => it.id !== String(id)));
-  return true;
+  try {
+    ls.removeItem(itemKey(String(id)));
+    ls.removeItem('folio:custom:'+id);
+    writeIndex(readIndex().filter(it => it.id !== String(id)));
+    return true;
+  } catch { return false; }
 }
 
 export function clearHistory() {
   const ls = store();
   if (!ls) return;
   for (const it of readIndex()) {
-    try { ls.removeItem(itemKey(it.id)); } catch { /* 忽略 */ }
+    try { ls.removeItem(itemKey(it.id)); ls.removeItem('folio:custom:'+it.id); } catch { /* 忽略 */ }
   }
   try { ls.removeItem(INDEX_KEY); } catch { /* 忽略 */ }
+}
+
+// Apply just the edited entry to an existing project. The archive owns the
+// original row ID, exam choices and any marks outside that row.
+export function saveVersionedEntry(id,source,kind,entry){
+  const record=getHistory(id);
+  if(!record || record.payload.source!==source || !entry?.versions)return;
+  const p=record.payload, name={w:'words',p:'phrases',s:'sentences'}[kind];
+  const rows=p[name]||[];
+  const candidates=rows.filter(r=>kind==='w'?r.base===entry.base:r.text===entry.text);
+  let row=candidates.length===1?candidates[0]:candidates.find(r=>kind==='s'?
+    entry.sentenceKey!=null&&r.sentenceKey===entry.sentenceKey:entry.ctx&&r.ctx===entry.ctx);
+  if(!row)return;
+  if(kind==='w'){
+    if(entry.senses){
+      row.selectionWord??=entry.selectionWord||structuredClone(row);
+    }else if(row.selectionWord)row=row.selectionWord;
+    const prior=row.knowledge||[],before=row.items||[],after=entry.knowledge||[];
+    if(!after.length&&!entry.senses)return;
+    const indexes=after.map((v,i)=>{
+      const index=prior.findIndex(s=>s.senseId===v.senseId);
+      if(index>=0)return index;
+      return prior.length?-1:before.indexOf(v.definition);
+    });
+    const prefix=row.uid+':s';
+    if(row.uid && p.marks){
+      const marked=new Set(p.marks);
+      p.marks=p.marks.filter(k=>!k.startsWith(prefix));
+      indexes.forEach((j,i)=>{if(j>=0&&marked.has(prefix+j))p.marks.push(prefix+i)});
+    }
+    row.on=indexes.map((j,i)=>j<0?after[i].isContextual:row.on?.[j]??j<2);
+    if(row.on.length&&!row.on.some(Boolean))row.on[0]=true;
+    row.items=after.map(v=>v.definition);
+    for(const k of ['knowledge','gi','pos','abbr','occurrenceSenses','curated','contextSource','contextPending','removed'])row[k]=entry[k];
+  }else{
+    row.zh=entry.zh;
+    row.contextSource=entry.contextSource;
+    if(kind==='s')row.grammar=entry.grammar;
+    else row.ctx=entry.ctx;
+  }
+  row.versions=entry.versions;
+  saveHistory({id,title:record.title,payload:p});
 }

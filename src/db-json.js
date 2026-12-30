@@ -198,3 +198,7 @@ export function createOrder(userId, kind, ref, amountCents, credits) {
   save();
   return id;
 }
+
+export function creditHistory(userId){
+  return openDb().ledger.filter(r=>r.user_id===userId).slice(-30).reverse().map(({delta,reason,created_at})=>({delta,reason,created_at}));
+}

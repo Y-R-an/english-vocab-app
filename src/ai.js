@@ -54,7 +54,29 @@ function catKey(raw) {
   return '';
 }
 
+// 只给短语传递完整的带标记原句，不改变普通单词的输入上限。
+export function glossItems(input) {
+  return (Array.isArray(input) ? input : []).map(it => {
+    const phrase = it?.phrase === true;
+    const w = String(it?.w || '').trim().toLowerCase();
+    const ctx = String(it?.ctx || '');
+    if (phrase) {
+      if (!ctx.includes('【') || !ctx.includes('】') || w.length > 600 || ctx.length > 6000) return null;
+      return { w, ctx, phrase: true };
+    }
+    return { w: w.slice(0, 40), ctx: ctx.slice(0, 240) };
+  }).filter(it => it?.w).slice(0, 40);
+}
+
 export function glossMessages(items) {
+  if (items.every(it => it.phrase)) return [
+    { role: 'system', content: [
+      '为每个英文短语提供它在所给原句中唯一最合适的简明中文释义。ctx 中【】标记所选部分，多个标记共同组成一个短语。',
+      '结合完整上下文判断实际含义，区分固定搭配与比较、条件等句式。仅翻译选中的表达，省略成分用…表示，不翻译整句。',
+      '不列其他义项，不加词性、例句或解释。w 必须原样返回。仅输出 JSON {"items":[{"w":"原短语","zh":"语境义"}]}。',
+    ].join('') },
+    { role: 'user', content: JSON.stringify({ items: items.map(({ w, ctx }) => ({ w, ctx })) }) },
+  ];
   return [
     {
       role: 'system',
@@ -182,17 +204,17 @@ export function translateMessages(sentences) {
   ];
 }
 
-// 中间夹成分的短语：判断「头 2–4 个词 + 尾 2–4 个词」能不能成一个短语（take … into account）
+// 中间夹成分的短语：判断「头 1–4 个词 + 尾 1–4 个词」能不能成一个短语（take … into account）
 export function phraseMessages(text, count) {
   return [
     {
       role: 'system',
       content: [
         '你是高中英语教研员。用户从文章里拖选了一段连续的英文，可能夹着别的成分。',
-        '判断这段选区的开头连续 2–4 个词，加上末尾连续 2–4 个词，能不能构成一个英语固定短语、动词搭配或常用句式；',
-        '中间允许插入宾语或状语（take … into account、make … clear、as a result of）。',
+        '判断这段选区的开头连续 1–4 个词，加上末尾连续 1–4 个词，能不能构成一个英语固定短语、动词搭配或常用句式；',
+        '按英文单词计数，忽略标点。中间允许插入形容词、宾语或状语（take … into account、make … clear、as … as）。',
         '只有确实成立、而且头尾之间至少隔开 1 个词时才返回 ok:true；否则只返回 {"ok":false}。',
-        '成立时给：head（开头取几个词，2–4 的整数）、tail（末尾取几个词，2–4 的整数）、',
+        '成立时给：head（开头取几个词，1–4 的整数）、tail（末尾取几个词，1–4 的整数）、',
         'zh（该短语的中文释义，不超过 16 字，用「…」表示被隔开的部分，如「把…考虑在内」）。',
         '宁可不认，也不要硬凑。只输出 JSON：{"ok":true,"head":2,"tail":2,"zh":"…"}。',
       ].join(''),
@@ -204,12 +226,12 @@ export function phraseMessages(text, count) {
   ];
 }
 
-// 头尾必须各 2–4 个词、合起来不超过选区、中间至少隔 1 个词；模型乱给就整条作废
+// 头尾必须各 1–4 个词、合起来不超过选区、中间至少隔 1 个词；模型乱给就整条作废
 export function normalizePhrase(obj, count) {
-  if (!obj || obj.ok !== true) return null;
+  if (!Number.isInteger(count) || !obj || obj.ok !== true) return null;
   const head = Number(obj.head), tail = Number(obj.tail);
   if (!Number.isInteger(head) || !Number.isInteger(tail)) return null;
-  if (head < 2 || head > 4 || tail < 2 || tail > 4) return null;
+  if (head < 1 || head > 4 || tail < 1 || tail > 4) return null;
   if (head + tail > count) return null;
   if (count - head - tail < 1) return null;
   return { head, tail, zh: clean(obj.zh).slice(0, 40) };
@@ -218,14 +240,15 @@ export function normalizePhrase(obj, count) {
 // 默写句的译文：模型只负责「译」和「指认」——给出完整译文，再列出每个空在译文里对应的那段中文。
 // 早先让模型自己在译文里插占位符，它一漏标整句就判废（实测漏标很常见），译文也被掏得读不通。
 // 现在由前端按 spans 的字符区间画下划线，漏标某个空就少一条线，译文始终完整。
-export function alignMessages(sentence, blanks) {
+export function alignMessages(sentence, blanks, reference = '', occurrences = []) {
   return [
     {
       role: 'system',
       content: [
+        reference ? '在给定中文译文 reference 中找到各英文空位的对应片段。直接使用原译文，不要重新翻译。' :
         '你是高中英语教研员。任务分两步：第一，把英文句子译成自然、准确的现代汉语；第二，在译文里指出每个空的英文词对应的那段中文。',
         'spans 里每项是 {"i":编号,"text":"译文里原样截取的一段中文"}。text 必须是 zh 里连着的一段字，一个字都不能改，也不能自己造。',
-        '一个编号最多出现一次；几个空的对应中文不能重叠。英文的冠词、虚化的介词在中文没有对应字时，选它所在短语里最贴近的那几个字；实在找不到就跳过这一项，不要硬凑。',
+        '每项的 occurrence 表示英文词在原句的第几次出现，从 1 开始。若中文片段重复，必须在对应的 span 中加入 occurrence 表示该片段在译文中的第几次出现，从 1 开始。一个编号最多一次，中文不能重叠。只取最小准确片段，没有对应字就跳过。',
         '示例：句子 The book that I bought is on the desk.，空 0=that、1=on；可给出 {"zh":"我买的那本书在书桌上。","spans":[{"i":0,"text":"那本"},{"i":1,"text":"在书桌上"}]}',
         '不增删信息、不加解释；整句不超过 140 个汉字。只输出 JSON，形如 {"zh":"……","spans":[…] }，不要任何解释文字。',
       ].join(''),
@@ -234,14 +257,21 @@ export function alignMessages(sentence, blanks) {
       role: 'user',
       content: JSON.stringify({
         sentence: String(sentence).slice(0, 600),
-        blanks: blanks.map((w, i) => ({ i, w: String(w).slice(0, 40) })),
+        ...(reference ? { reference } : {}),
+        blanks: blanks.map((word, i) => {
+          const w = String(word).slice(0, 40);
+          const occurrence = occurrences[i];
+          const entry = { i, w };
+          if (Number.isInteger(occurrence) && occurrence > 0) entry.occurrence = occurrence;
+          return entry;
+        }),
       }),
     },
   ];
 }
 
-export function normalizeAlign(obj, count) {
-  const zh = clean(obj && obj.zh);
+export function normalizeAlign(obj, count, reference = '') {
+  const zh = reference || clean(obj && obj.zh);
   if (!zh || zh.length > 400) return null;
   const items = obj && Array.isArray(obj.spans) ? obj.spans : [];
   const used = new Set();
@@ -251,7 +281,13 @@ export function normalizeAlign(obj, count) {
     const text = clean(it && it.text);
     if (!Number.isInteger(i) || i < 0 || i >= count || used.has(i)) continue;
     if (!text || text.length > 40) continue;
-    const start = zh.indexOf(text);
+    const occurrence = it.occurrence == null ? null : Number(it.occurrence);
+    if (occurrence !== null && (!Number.isInteger(occurrence) || occurrence < 1)) continue;
+    let start = zh.indexOf(text);
+    for (let n = 1; start >= 0; n++) {
+      if (occurrence === n || (occurrence === null && !spans.some(s => s.start === start && s.text === text))) break;
+      start = zh.indexOf(text, start + text.length);
+    }
     if (start < 0) continue;
     used.add(i);
     spans.push({ i, start, end: start + text.length, text });

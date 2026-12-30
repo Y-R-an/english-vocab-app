@@ -1,0 +1,67 @@
+/* Folio 各页面共用的颜色、字体和纸面材质。 */
+:root {
+  --ink: #1c1a17;
+  --ink-soft: #4b463e;
+  --muted: #776e61;
+  --paper: #fffcf8;
+  --cream: #f8f4ee;
+  --peach: #f4ddc8;
+  --orange: #f3be92;
+  --line: rgba(28, 26, 23, .12);
+  --line-strong: rgba(28, 26, 23, .22);
+  --solid: #2b2621;
+  --on-solid: #fbf8f3;
+  --icon-bg: rgba(243, 190, 146, .18);
+  --focus: rgba(28, 26, 23, .42);
+  --serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Songti SC", "Noto Serif CJK SC", "Source Han Serif SC", serif;
+  --sans: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --paper-radius: 32px;
+  --paper-radius-compact: 24px;
+  --paper-shadow: 0 2px 6px rgba(60, 48, 34, .05), 0 18px 48px rgba(60, 48, 34, .1);
+  --stage-background:
+    radial-gradient(ellipse at 94% 0%, var(--peach), transparent 64%) no-repeat,
+    var(--cream);
+  --rail-surface: color-mix(in srgb, var(--paper) 72%, var(--cream));
+  --ease: cubic-bezier(.22, .61, .36, 1);
+  color-scheme: light;
+}
+
+html[data-theme="dark"] {
+  --ink: #f6efe5;
+  --ink-soft: #d8ccbc;
+  --muted: #b1a596;
+  --paper: #1e1a16;
+  --cream: #14110e;
+  --peach: #4a3526;
+  --orange: #c98e63;
+  --line: rgba(255, 248, 238, .13);
+  --line-strong: rgba(255, 248, 238, .24);
+  --solid: #f3be92;
+  --on-solid: #1c1a17;
+  --icon-bg: rgba(243, 190, 146, .13);
+  --focus: rgba(246, 239, 229, .55);
+  color-scheme: dark;
+}
+
+.folio-notice {
+  position: fixed; z-index: 10000; top: calc(14px + env(safe-area-inset-top, 0px)); left: 50%;
+  width: max-content; max-width: min(540px, calc(100vw - 48px)); box-sizing: border-box;
+  display: flex; align-items: center; gap: 8px; padding: 7px 9px 7px 16px;
+  color: #383838; background: #fff; border-radius: 16px;
+  border: 1px solid rgb(40 40 40 / .12);
+  box-shadow: 0 2px 5px #00000008, 0 8px 24px #00000012; font: 13px/1.55 var(--sans); overflow-wrap: anywhere;
+  opacity: 0; visibility: hidden; transform: translate(-50%, -18px) scale(.92);
+  transform-origin:top center;pointer-events:none;
+  transition:opacity 150ms,transform 280ms var(--notice-spring),visibility 160ms;
+}
+html[data-theme=dark] .folio-notice { background: rgb(62 62 62 / .97); color: #f8f8f8; border-color:#ffffff26; }
+.folio-notice.visible {
+  opacity:1;visibility:visible;pointer-events:auto;transform:translate(-50%,0) scale(1);
+  transition:opacity 140ms,transform 460ms var(--notice-spring);
+  @starting-style {opacity:0;transform:translate(-50%,-18px) scale(.92)}
+}
+.folio-notice button { border: 0; background: none; color: inherit; font: 18px/28px var(--sans); width: 28px; flex: none; cursor: pointer; padding: 0; border-radius: 50%; }
+.folio-notice button:hover { background: #8882; }
+.folio-notice button:focus-visible { outline: 2px solid currentColor; }
+@media (prefers-reduced-motion: reduce) { .folio-notice, .folio-notice.visible { transition: none; } }
+@media print { .folio-notice { display: none !important; } }

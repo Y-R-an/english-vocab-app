@@ -1,33 +1,34 @@
-/* 左上角圆形导航：竖排一列，选词 / 考查 / 清单三页共用。
-   跟右下角控件坞的材质是一套；当前页那颗是深色的。
-   历史那颗 #hist-toggle 原本就 fixed 在左上，进了栈由栈来排。
-   抽屉打开时栈里只留它一颗：抽屉从左边滑出来，别的钮压上去会挡字。 */
+/* 导航与工具栏共享排列方向，三个流程链接保持独立焦点。 */
 .pagenav {
   position: fixed;
-  top: max(14px, 2.1vh);
-  left: 1.5vw;
+  inset-block: env(safe-area-inset-top, 0px) env(safe-area-inset-bottom, 0px);
+  margin-block: auto;
+  height: max-content;
+  left: calc(var(--corner-x) + env(safe-area-inset-left, 0px));
   z-index: 50;
   display: flex;
-  flex-direction: column;
+  flex-direction: var(--corner-direction);
   align-items: center;
-  gap: 9px;
+  gap: var(--corner-gap);
 }
 
 .pagenav .hist-toggle {
   position: relative;
   left: auto;
   top: auto;
+  width: var(--dock-size);
+  height: var(--dock-size);
 }
 
 .pagenav-link {
-  width: 42px;
-  height: 42px;
+  width: var(--dock-size);
+  height: var(--dock-size);
   display: grid;
   place-items: center;
-  border: 1px solid rgba(0, 0, 0, .1);
+  border: 1px solid var(--line);
   border-radius: 50%;
-  background: rgba(255, 252, 248, .86);
-  color: #4b463e;
+  background: color-mix(in srgb, var(--paper) 86%, transparent);
+  color: var(--ink-soft);
   text-decoration: none;
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
@@ -35,25 +36,53 @@
   transition: background-color .25s, color .25s, border-color .25s,
               transform .25s, box-shadow .25s, opacity .3s;
 }
-.pagenav-link:hover { transform: translateY(-1px); background: rgba(255, 252, 248, .98); box-shadow: 0 10px 24px rgba(90, 70, 50, .14); }
+.pagenav-link:hover { transform: translateY(-1px); background: var(--paper); box-shadow: 0 10px 24px rgba(90, 70, 50, .14); }
 .pagenav-link:active { transform: translateY(0) scale(.94); }
-.pagenav-link:focus-visible { outline: 2px solid rgba(28, 26, 23, .35); outline-offset: 2px; }
-.pagenav-link svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
-.pagenav-link[aria-current="page"] { background: #2b2621; border-color: #2b2621; color: #fbf8f3; box-shadow: 0 10px 26px rgba(43, 38, 33, .25); }
+.pagenav-link:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.pagenav-link svg, .pagenav .hist-toggle svg { width: var(--corner-icon); height: var(--corner-icon); fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.pagenav-link[aria-current="page"] { background: var(--solid); border-color: var(--solid); color: var(--on-solid); box-shadow: 0 10px 26px rgba(43, 38, 33, .25); }
 .pagenav-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
-/* 抽屉打开：正文让位，导航让位——只留最上面那颗当抽屉把手 */
-body.history-open .pagenav-link {
-  opacity: 0;
+/* 底板略向外扩，按钮中心和节距与工具栏一致。 */
+.pagenav-steps {
+  display: flex;
+  flex-direction: inherit;
+  gap: var(--corner-gap);
+  position: relative;
+  isolation: isolate;
+  border-radius: 99px;
+}
+.pagenav-steps::before {
+  content: "";
+  position: absolute;
+  inset: -3px;
+  border-radius: inherit;
+  background: var(--surface-float);
+  border: 1px solid var(--line);
+  box-shadow: 0 5px 18px #00000012;
   pointer-events: none;
-  transform: translateX(-6px);
+  z-index: -1;
 }
-
-/* 手机上只留历史那颗，回到左上角，别挤掉正文 */
-@media (max-width: 760px) {
-  .pagenav { left: 12px; }
-  .pagenav-link { display: none; }
+#pagenav .pagenav-steps .pagenav-link {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  transform: none;
 }
+#pagenav .pagenav-steps .pagenav-link:hover { background: var(--shine-hover); }
+#pagenav .pagenav-steps .pagenav-link:active { background: var(--shine-down); }
+#pagenav .pagenav-steps [aria-current=page] {
+  background: var(--surface-dark);
+  color: white;
+  box-shadow: 0 2px 7px #0002;
+}
+/* 抽屉打开后，菜单按钮回到抽屉标题栏。 */
+body.history-open #pagenav {
+  inset: calc(12px + env(safe-area-inset-top, 0px)) auto auto calc(16px + env(safe-area-inset-left, 0px));
+  margin: 0;
+}
+body.history-open .pagenav-steps,
+body.history-open .pagenav-home { display: none; }
 
 @media print {
   .pagenav { display: none !important; }

@@ -1,5 +1,6 @@
 :root {
   --ink: #23211d;
+  --sheet-song: "Songti SC", "Source Han Serif SC", "Noto Serif CJK SC", "Noto Serif SC", SimSun, serif;
   --muted: #8b8377;
   --hair: rgba(0, 0, 0, .13);
   --paper: #fbf9f4;
@@ -25,25 +26,15 @@
 html, body {
   margin: 0;
   padding: 0;
-  background: #e9e4da;
   color: var(--ink);
-  font-family: Georgia, "Songti SC", "Source Han Serif SC", "Noto Serif SC", serif;
+  font-family: Georgia, var(--sheet-song);
+}
+
+@media screen {
+  body:not(.print-a4) { background: var(--stage-background); }
 }
 
 /* 顶栏已经取消：工具都收到右下角那颗「一张纸」里（见 action-dock.css） */
-
-.warn {
-  max-width: 210mm;
-  margin: 12px auto 0;
-  padding: 9px 14px;
-  border-radius: 10px;
-  background: #fbeee6;
-  border: 1px solid #e3c0a8;
-  color: #8a4b28;
-  font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
-  font-size: 12.5px;
-  line-height: 1.65;
-}
 
 /* ---- 纸面 ---- */
 .stage { padding: 18px 0 40px; display: flex; justify-content: center; }
@@ -66,24 +57,12 @@ html, body {
 .head { flex: 0 0 auto; margin-bottom: 5mm; }
 .head h1 {
   margin: 0;
+  font-family: Georgia, var(--sheet-song);
   font-size: 17pt;
-  font-weight: 400;
+  font-weight: 600;
   letter-spacing: .04em;
-  font-style: italic;
+  font-style: normal;
 }
-.head .sub {
-  margin-top: 2.4mm;
-  font-size: 8.5pt;
-  color: var(--muted);
-  letter-spacing: .02em;
-  display: flex;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-/* 词频符号的图例：只在有词频数据时出现，靠右，别抢正文 */
-.head .sub .legend { margin-left: auto; letter-spacing: .04em; }
-
 .cols {
   flex: 1 1 auto;
   min-height: 0;
@@ -94,20 +73,6 @@ html, body {
   overflow: hidden;
 }
 .col { min-width: 0; }
-
-/* 词名右上角的词频符号：0–3 真题词频四等分，* 是 208 篇里没出现；档越高颜色越深 */
-.wt .bm {
-  font-size: .62em;
-  line-height: 1;
-  vertical-align: super;
-  margin-left: 1.5pt;
-  letter-spacing: 0;
-  color: #b6aa9b;
-}
-.wt .bm[data-band="low"] { color: #9a8a72; }
-.wt .bm[data-band="mid"] { color: #7d6a4b; }
-.wt .bm[data-band="high"] { color: #5f4a2a; }
-.wt .bm[data-band="out"] { color: #9a5a4a; }
 
 /* 量尺：与每一栏同宽，但看不见 */
 .col-ruler {
@@ -142,7 +107,6 @@ html, body {
   border-bottom: 1px solid var(--hair);
 }
 .sec:not(:first-child) { margin-top: 5mm; }
-.sec .n { font-size: 8pt; color: var(--muted); font-style: normal; margin-left: 6px; letter-spacing: .06em; }
 
 /* ---- 词条：词在左半，词性+释义从中线起 ---- */
 .ent {
@@ -161,7 +125,7 @@ html, body {
 }
 .ent[data-depth="1"] { --indent: 9pt; }
 .ent .g { padding-left: 2pt; }
-.ent .g .p { font-size: .92em; font-weight: 400; margin-right: 1.5pt; }
+.ent .g .p { font-size: .92em; font-weight: 400; font-style: italic; margin-right: 2pt; }
 .ent .g .p.pc-n { color: var(--t-n); }
 .ent .g .p.pc-v { color: var(--t-v); }
 .ent .g .p.pc-adj { color: var(--t-adj); }
@@ -169,7 +133,27 @@ html, body {
 .ent .g .p.pc-pron { color: var(--t-pron); }
 .ent .g .p.pc-other, .ent .g .p.pc-x { color: var(--t-other); }
 
-/* 词过长、或释义过长：释义换到下一行，仍从中线起 */
+/* 词性独占一格。每个义项连同后面的分号整体换行，只有单项超过整行时才拆开。 */
+.ent[data-key] .line { grid-template-columns: 50% minmax(0, 1fr); }
+.ent[data-key] .w {
+  min-width: 0; padding-right: 4pt; white-space: normal; overflow: visible; overflow-wrap: anywhere;
+}
+/* 固定给右侧的词性留出间隔，英文横线按当前单元格宽度封顶。 */
+.ent .w .wt.blank { max-width: calc(100% - .7em); }
+.ent[data-key] .g { min-width: 0; }
+.ent[data-key] .pos-row { display: flex; align-items: baseline; }
+.ent[data-key] .p { flex: none; white-space: nowrap; }
+.ent[data-key] .gt {
+  display: flex; flex: 1 1 0; flex-wrap: wrap; align-items: baseline; min-width: 0;
+}
+.ent .sense {
+  flex: 0 0 auto; width: max-content; max-width: 100%; min-width: 0;
+  overflow-wrap: anywhere; line-break: strict;
+}
+.ent .sense .blank { max-width: 100%; margin-left: 0; }
+.ent .sense:not(:last-of-type) .blank { max-width: calc(100% - 1.05em); }
+
+/* 长短语换到下一行显示译文。 */
 .ent[data-wrap="1"] .line { display: block; }
 .ent[data-wrap="1"] .w { display: block; white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
 .ent[data-wrap="1"] .g { display: block; padding-left: 50%; }
@@ -184,12 +168,6 @@ html, body {
   border-bottom: 1px solid rgba(0, 0, 0, .42);
 }
 .g .blank { border-bottom-style: dotted; border-bottom-color: rgba(0, 0, 0, .32); margin-left: 4pt; }
-.hint {
-  font-size: 8.6pt;
-  font-style: normal;
-  color: #a2968a;
-  margin-left: 2pt;
-}
 .ent.flip { cursor: pointer; }
 .ent.flip:hover .blank { border-bottom-color: var(--ink); }
 
@@ -272,9 +250,9 @@ html, body {
 /* ---- 打印 ---- */
 @page { size: A4; margin: 0; }
 
-@media screen and (max-width: 760px) {
+@media screen and (width < 684px) {
   body { overflow-x: hidden; }
-  /* 手机上导航只剩一颗历史按钮，页首往下让开它，页尾给按钮坞留出可滚过的余量 */
+  /* 为顶部导航和底部工具留白 */
   .stage { padding: 64px 0 132px; display: block; }
   .pages { gap: 12px; align-items: stretch; }
   .page { width: 100%; height: auto; min-height: 0; padding: 20px 16px 30px; border-radius: 18px; box-shadow: 0 6px 20px rgba(60, 48, 34, .12); }
@@ -282,8 +260,6 @@ html, body {
   .col { display: block; }
   .col-ruler { display: none; }
   .head h1 { font-size: 20pt; }
-  .head .sub { font-size: 9pt; }
-  .head .sub .legend { margin-left: 0; }
   .foot { margin-top: 18px; }
 }
 
@@ -291,7 +267,6 @@ html, body {
    否则量到的是手机单栏高度，会提前拆成很多只有两三条的“页”。 */
 body.print-a4 { overflow: visible; background: #fff; }
 body.print-a4 .act-dock,
-body.print-a4 .warn,
 body.print-a4 .acct-toast,
 body.print-a4 .toast,
 body.print-a4 .tip { display: none !important; }
@@ -305,8 +280,6 @@ body.print-a4 .cols { display: grid; grid-template-columns: 1fr 1fr; column-gap:
 body.print-a4 .col { display: block; }
 body.print-a4 .col-ruler { display: block; visibility: hidden; }
 body.print-a4 .head h1 { font-size: 17pt; }
-body.print-a4 .head .sub { font-size: 8.5pt; }
-body.print-a4 .head .sub .legend { margin-left: auto; }
 
 @media print {
   html, body { background: #fff; }
@@ -331,18 +304,104 @@ body.print-a4 .head .sub .legend { margin-left: auto; }
   .g .more { display: none; }
 }
 
-/* 换页时这张纸由浏览器在页面之间接续（见 flow.css 的 @view-transition） */
-.page { view-transition-name: paper; }
+/* 预览缩放作用于整份排好版的清单，分页仍按原始 A4 尺寸计算。 */
+@media screen and (width >= 684px) {
+  body:not(.print-a4) .preview-size { position: relative; overflow: clip; height: var(--preview-height); }
+  body:not(.print-a4) .pages {
+    width: var(--page-w); position: absolute; top: 0; left: 50%;
+    transform-origin: top center; transform: translateX(-50%) scale(var(--preview-scale,1));
+  }
+}
 
-/* 历史抽屉：纸页往右让位，但不会顶出视口（抽屉本体样式见 history.css） */
-.pages { transition: transform .62s cubic-bezier(.22,.61,.36,1); }
-body.history-open .pages {
-  transform: translateX(min(var(--hist-w), max(0px, calc((100vw - 210mm) / 2 - 28px))));
+.head h1 { overflow-wrap:anywhere; cursor:text; }
+.page .foot { display:grid; grid-template-columns:minmax(0,1fr) auto minmax(0,1fr); align-items:center; gap:3mm; min-height:11mm; }
+.foot > span { overflow-wrap:anywhere; }
+.signature { text-align:right; font:italic 10pt/1.3 var(--serif); color:var(--ink); }
+.signature img { display:block; margin-left:auto; max-width:100%; width:36mm; height:8mm; object-fit:contain; object-position:right; }
+.paper-fields { display:grid; gap:9px; margin:10px 0 14px; font:12px/1.5 var(--sans); }
+.paper-fields input:not([type=file]) { margin-top:3px; width:100%; padding:7px 8px; background:white; border:1px solid #dbd4ca; border-radius:8px; font-size:14px; color:#2b2621; }
+.paper-fields div { display:flex; gap:6px; }
+.paper-fields .act-mini, #wm-upload .act-mini {
+  display:flex; align-items:center; justify-content:center; padding:0 8px;
+  position:relative; overflow:hidden; cursor:pointer;
 }
-@media (max-width: 900px) {
-  body.history-open .pages { transform: none; }
+.paper-fields .act-mini:focus-within, #wm-upload label:focus-within { outline:2px solid #ac855b; }
+#sign-file, #wm-file { position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; }
+
+#watermark-settings { margin:0 0 13px; font:12px/1.5 var(--sans); color:var(--ink-2,#6b6258); }
+#watermark-settings [hidden] { display:none; }
+.wm-heading, #wm-slider, #wm-upload { display:flex; align-items:center; gap:8px; margin:0 0 7px; }
+.wm-heading { justify-content:space-between; }
+#wm-level { font-variant-numeric:tabular-nums; }
+#watermark-settings .act-seg { margin-bottom:8px; }
+#wm-text { width:100%; font:14px var(--sans); border:1px solid #dbd4ca; border-radius:8px; padding:7px 8px; margin-bottom:8px; }
+#wm-opacity { flex:1; min-width:0; accent-color:#615442; }
+#wm-info { display:block; color:#837566; font-size:11px; }
+.page > .watermark { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; user-select:none; }
+.page > .watermark {
+  display:grid; grid-template:repeat(4,minmax(0,1fr)) / repeat(2,minmax(0,1fr));
+  place-items:center; overflow:hidden; mix-blend-mode:multiply;
 }
+.watermark img { width:70%; height:52%; object-fit:contain; transform:rotate(-27deg); }
+.page > .cols, .page > .head, .page > .foot { position:relative; }
+#btn-print:disabled { opacity:.45; cursor:not-allowed; }
+@media screen and (width < 684px) {
+  body:not(.print-a4) .watermark { grid-template-columns:1fr; grid-template-rows:repeat(8,minmax(0,1fr)); }
+  body:not(.print-a4) .watermark img { width:54%; }
+}
+
+.print-option:not([hidden]) {
+  display:flex; align-items:center; justify-content:space-between; gap:6px;
+  min-height:30px; font:12px/1.4 var(--sans); margin:0 0 10px; color:#51483d;
+}
+.print-option label { display:flex; align-items:center; gap:7px; cursor:pointer; }
+.print-option input { accent-color:#51483d; margin:0; }
+.print-option small { font-size:11px; color:#837566; }
+.print-option .act-mini { flex:none; padding:5px 9px; }
+.exam-target {
+  text-decoration:underline;
+  text-decoration-color:currentColor;
+  text-decoration-thickness:.075em;
+  text-underline-offset:.15em;
+  text-decoration-skip-ink:none;
+}
+/* 划线版将语法提示改为底色，横线只标识默写位置。 */
+.show-targets .sent :is(.pt,.pm,.ant) {
+  box-shadow:none; border-bottom:0;
+  background-color:color-mix(in srgb, var(--g,#b3533c) 14%, transparent);
+}
+
+.sheet-note:not(:empty) {margin-top:1mm;color:#746857;font:10pt/1.5 var(--sheet-song);overflow-wrap:anywhere}
+.col,.col-ruler {display:flow-root}
+.cols>.col {align-self:start}
+.col>.sec,.col-ruler>.sec {margin-top:0;overflow-wrap:anywhere}
+.col>.sec:not(:first-child),.col-ruler>.sec:not(:first-child) {padding-top:5mm}
+.custom-text {white-space:pre-wrap;overflow-wrap:anywhere;margin:0;font-size:var(--fs);line-height:var(--lh);min-height:calc(var(--lh)*1em)}
+.custom-text .blank {max-width:100%}
+.paper-fields input[type=range] {accent-color:#88765e}
+.sent {overflow-wrap:anywhere}
+
+
+#size-warning {width:min(375px,88vw)}
+@media print {#size-warning {display:none}}
+#paper-pop input[type=range] {padding:0;cursor:pointer}
+
+
+/* Explicit A4 tracks keep empty columns measurable before inserting any entries. */
+@media screen and (min-width:684px), print {
+  .pages > .page {flex:none}
+  .page > .cols {flex:1 1 0;grid-template-rows:minmax(0,1fr)}
+}
+body.print-a4 .page > .cols {flex:1 1 0;grid-template-rows:minmax(0,1fr)}
 @media print {
-  body.history-open .pages { transform: none; }
+  .pages[data-ink=mono] .page {background:white!important}
 }
-
+body.print-a4 .pages[data-ink=mono] .page {background:white!important}
+.pages[data-ink=mono] .page * {color:#111!important;border-color:#555!important;text-decoration-color:#222!important}
+.pages[data-ink=mono] .page :is(.p,.sec,.foot,.sheet-note,.via) {color:#393939!important}
+.pages[data-ink=mono] .page img {filter:grayscale(1) contrast(1.1)}
+.pages[data-ink=mono] .page .watermark * {color:#888!important}
+.sheet-note {overflow-wrap:anywhere;white-space:pre-wrap}
+.pages[data-ink=mono] .page :is(.pt,.pm,.ant){--g:#606060}
+.pages[data-ink=mono] .page .cl {background:#eee}
+.pages[data-ink=mono].show-targets .sent :is(.pt,.pm,.ant){background:#e8e8e8}

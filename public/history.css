@@ -48,6 +48,7 @@ body.history-open .hist-toggle {
   transition: transform .62s cubic-bezier(.22,.61,.36,1);
 }
 body.history-open .history { transform: none; }
+body.history-open .act-dock, body.history-open > .folio-notice { visibility: hidden; pointer-events: none; }
 
 .history-head { flex: 0 0 auto; padding: 0 4px 18px; border-bottom: 1px solid rgba(0,0,0,.08); }
 .history-kicker {
@@ -64,7 +65,6 @@ body.history-open .history { transform: none; }
   letter-spacing: .02em;
   color: #2b2621;
 }
-.history-head p { margin: 0; font-size: 11.5px; color: #9e9284; letter-spacing: .02em; }
 /* 抽屉两角：左上返回（只在设置里出现）、右上齿轮 */
 .hist-back, .hist-gear {
   position: absolute;
@@ -93,7 +93,11 @@ body.history-open .history { transform: none; }
 }
 /* 设置打开时，齿轮换成左上角的返回键，左栏原来那颗历史钮让位 */
 body.hist-settings .hist-gear { display: none; }
-body.hist-settings .hist-toggle { opacity: 0; pointer-events: none; }
+body.hist-settings .hist-toggle, body.hist-settings .pagenav { visibility: hidden; pointer-events: none; }
+.hist-settings-backdrop { position: fixed; inset: 0; z-index: 39; }
+.hist-gear svg { width: 20px; height: 20px; stroke-width: 1.7; }
+.hist-back svg { width: 19px; height: 19px; stroke-width: 1.9; }
+.hist-gear, .hist-back { padding: 0; }
 
 /* 历史 / 设置两面共用一块可滚动的竖排容器 */
 .hist-view { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
@@ -169,10 +173,10 @@ body.hist-settings .hist-toggle { opacity: 0; pointer-events: none; }
 }
 @keyframes histShimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
 
+.hist-row { display: grid; grid-template-columns: minmax(0, 1fr) 34px; gap: 3px; align-items: center; padding: 4px 0; }
+.hist-row + .hist-row { border-top: 1px solid rgba(0,0,0,.065); }
 .hist-item {
-  display: grid;
-  grid-template-columns: 24px minmax(0, 1fr);
-  gap: 9px;
+  display: block;
   width: 100%;
   padding: 14px 8px;
   border: 0;
@@ -183,25 +187,28 @@ body.hist-settings .hist-toggle { opacity: 0; pointer-events: none; }
   color: inherit;
   transition: background-color .2s;
 }
-.hist-item + .hist-item { border-top: 1px solid rgba(0,0,0,.065); border-radius: 0 0 10px 10px; }
 .hist-item:hover { background: rgba(0,0,0,.035); }
 .hist-item.on { background: rgba(194,106,63,.07); }
-.hist-no {
-  padding-top: 3px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 9px;
-  color: #bcb0a1;
-  letter-spacing: .04em;
+.hist-tools { display: grid; gap: 4px; }
+.hist-tools button {
+  width: 34px; height: 34px; display: grid; place-items: center;
+  border: 0; border-radius: 9px; background: transparent; color: #827465; cursor: pointer;
 }
+.hist-tools svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.hist-tools button:hover { color: #805633; background: #a7753e17; }
+.hist-tools [data-delete]:hover { color: #ac4936; background: #c3473612; }
+.hist-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font: 11px/1.5 var(--sans); color: #756b60; margin-top: 4px; }
+.hist-version { padding: 1px 5px; border-radius: 4px; background: #8d725616; font-variant-numeric: tabular-nums; }
+.hist-version.branch { color: #476243; background: #73976821; }
 .hist-title {
-  display: block;
+  overflow-wrap: anywhere; display: block;
   font-family: "Iowan Old Style", Palatino, Georgia, "Songti SC", serif;
   font-size: 16.5px;
   line-height: 1.5;
   color: #3a332b;
 }
 .hist-item.on .hist-title { color: #8b4a2f; }
-.hist-meta { display: block; margin-top: 4px; font-size: 10.5px; color: #a89c8d; letter-spacing: .02em; }
+.hist-meta { display: block; margin-top: 4px; font: 11px/1.5 var(--sans); color: #776b60; font-variant-numeric: tabular-nums; letter-spacing: .02em; }
 
 .history-empty { padding: 42px 6px; color: #a89c8d; font-size: 12.5px; line-height: 1.9; }
 .history-empty a { color: #8b4a2f; text-decoration: none; border-bottom: 1px solid rgba(139,74,47,.3); }
@@ -243,10 +250,6 @@ body.hist-settings .hist-toggle { opacity: 0; pointer-events: none; }
 .hist-set-row:hover { background: rgba(0,0,0,.035); }
 .hist-set-row i { font-style: normal; color: #bcb0a1; }
 .hist-danger { color: #a4522f; }
-.hist-about { padding: 2px 10px 8px; }
-.hist-about p { margin: 0 0 6px; font-size: 11.5px; line-height: 1.85; color: #8b8173; }
-.hist-set-note { margin: 7px 2px 0; font-size: 10.5px; line-height: 1.7; color: #b0a496; }
-.hist-set-ver { margin: 12px 4px 0; font-size: 10px; letter-spacing: .04em; color: #c0b5a6; }
 
 @media (max-width: 900px) {
   :root { --hist-w: min(84vw, 340px); }
@@ -259,3 +262,16 @@ body.hist-settings .hist-toggle { opacity: 0; pointer-events: none; }
 @media print {
   .hist-toggle, .history { display: none !important; }
 }
+
+.settings-frame {width:100%;height:100%;max-width:none;max-height:none;border:0;padding:0;background:#faf7f1}.settings-frame iframe {display:block;width:100%;height:100%;border:0}
+
+.cost-log {position:fixed;inset:0;margin:auto;color:#3f382e;width:min(680px,90vw);max-height:80dvh;overflow:auto;background:#faf7f1;border:0;border-radius:18px;padding:22px;font:14px/1.65 var(--sans);overflow-wrap:anywhere}
+.cost-log p {padding:8px 0;border-bottom:1px solid #59462220}
+.cost-log button,.token-breakdown button {cursor:pointer;border:1px solid #59462220;border-radius:9px;background:#fbf8f2;color:inherit;padding:6px 10px}
+
+
+body:not(.flow-select,.flow-exam,.flow-sheet) .light-choice{display:none}
+
+.settings-close {position:absolute;top:14px;right:18px;width:34px;height:34px;line-height:1;font-size:19px;border:1px solid #49352020;border-radius:50%;background:#fffaf0;color:#625749;cursor:pointer}
+.settings-frame::backdrop {background:var(--paper)}
+
