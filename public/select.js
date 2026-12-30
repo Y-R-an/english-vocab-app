@@ -1,3 +1,4 @@
+import {startPractice,practiceSense} from './practice.js';
 import {advanceSpring} from './spring.js';
 import {mountSourceEditor} from './source-editor.js';
 import {senseGroups,collect,pushVersion,moveVersion} from './vocabulary.js';
@@ -30,6 +31,7 @@ import {updateLight} from './ambient.js';
 
 export function mount(view) {
 const $ = view.get;
+let practice=null;
 // 选词台：左侧纸面文章 + 右侧 Words / Phrases / Sentences 三栏。
 // 单击选词、拖选成短语或整句；左侧高亮与右侧清单双向对应。
 
@@ -612,7 +614,7 @@ function sentenceJob(job){
   job.finally(()=>sentenceJobs.delete(job));
 }
 function queueAi() {
-  if (!state.doc || leaving) return;
+  if (practice || !state.doc || leaving) return;
   reviewPhrases();
   if (!reviewOnline) return;
   queueGlosses();
@@ -1280,6 +1282,7 @@ function toggleWord(base, gi, from, rel, direct = false) {
     remember('w', base);
     added = true;
   }
+  if(practice && added)preparePracticeWord(state.words.get(base));
   lightKey = added && direct ? base : '';
   if (added) setFocus('w', base);
   paint();
@@ -1713,7 +1716,7 @@ function greet() {
 view.listen(window,'focus',()=>{if(!welcome.hidden)greet()});
 function decorateWelcome() {
   const active = state.doc.text === greetingText;
-  welcome.hidden = $('preview-link').hidden = !active;
+  welcome.hidden = $('preview-link').hidden = $('practice-translation').hidden = !active;
   $('return-link').hidden = state.doc.text !== storyText;
   if (!active) return;
   greet();
@@ -1726,6 +1729,7 @@ function decorateWelcome() {
   button.append($('swap').querySelector('svg').cloneNode(true));
   button.onclick = e=>{e.stopPropagation();openTextEditor(true)};
   token.before(button);
+  window.dispatchEvent(new Event('folio-welcome-ready'));
 }
 function loadExample(long=false) {
   draftHistId='';
@@ -1754,7 +1758,100 @@ function switchExample(long) {
   });
   saveDraftNow();
 }
-$('read-preview').onclick = () => switchExample(true);
+function preparePracticeWord(w){
+  const sense=practiceSense(w.base);
+  if(!sense)return;
+  w.pos=sense.pos;
+  w.contextSense=sense;
+  w.occurrenceSenses=Object.fromEntries(w.gis.map(i=>[i,sense]));
+}
+function beginPractice(){
+  if(practice || view.loading || entering || !view.active)return;
+  const previous=snapshotDraft(), sample=sampleArticle(true);
+  const wasFollowing=following;
+  const text='Mira’s Notebook\n\n'+storyText;
+  const habit=sample.words.find(w=>w.base==='habit');
+  const phrase=sample.phrases.find(p=>p.text==='a handful of');
+  const sentence=sample.sentences[0];
+  const ranges={};
+  const getRange=str=>{
+    const start=text.indexOf(str);
+    return state.doc.tokens.filter(t=>t.start>=start && t.start<start+str.length && t.kind!=='punct').map(t=>t.gi);
+  };
+  const src=$('src');
+  clearTimeout(draftTimer);
+  clearTimeout(aiTimer);
+  dismissNotice();
+  practice=startPractice({
+    story:()=>switchExample(true),
+    ranges,count:()=>state.words.size,
+    word(){
+      const gi=ranges.word[0];
+      toggleWord(state.doc.tokens[gi].base,gi,null,null,true);
+    },
+    pick(gis,task){
+      routeSelection(gis);
+      if(picker.open){
+        $('picker-status').textContent=task==='phrase'?'保留三个词，点「收录短语」':'点「选择全句」收录完整句子';
+        $('picker-save').hidden=task==='sentence';
+        $('picker-sentence').hidden=task==='phrase';
+      }
+    },
+    sentence(){toggleSentence(sentenceAt(ranges.sentence[0]))},
+    open(){setFrequency(true)},
+    close(){setFrequency(false)},
+    filter(){applyAuto(new Set(BAND_ORDER))},
+    edit(){
+      editMode='practice';
+      editPanel.hidden=false;scrollEl.hidden=true;
+      setEditorTools(true);
+      src.contentEditable='false';
+      editor.write(text,[1]);src.scrollTop=0;
+      editBar.querySelector('[data-level="1"]').setAttribute('aria-pressed','true');
+      editBar.querySelector('[data-level="0"]').setAttribute('aria-pressed','false');
+    },
+    subtitle(){
+      editor.write(text,[2]);src.scrollTop=0;
+      for(const btn of editBar.querySelectorAll('[data-level]'))btn.setAttribute('aria-pressed',String(btn.dataset.level==='2'));
+    },
+    confirm(){
+      state.sourceStyles=[2];applySourceStyles();
+      src.contentEditable='true';endEdit();scrollEl.scrollTop=0;
+    },
+    finish(){
+      if(picker.open)closePicker();
+      if(frequency.open)setFrequency(false);
+      if(editMode==='practice'){src.contentEditable='true';endEdit()}
+      document.documentElement.removeAttribute('data-practice');
+      window.dispatchEvent(new Event('folio-practice'));
+      setRailMini(false);
+      restoreDraft(previous);
+      practice=null;
+      if(wasFollowing)setFollowing(true);
+      scheduleRepaint();
+      $('read-preview').focus({preventScroll:true});
+    }
+  });
+  document.documentElement.setAttribute('data-practice','');
+  window.dispatchEvent(new Event('folio-practice'));
+  setRailMini(false);
+  boot(text,undefined,true,[1]);
+  // Seed the list with one example of each kind, leaving the exercise targets untouched.
+  applyPayload({...sample,words:sample.words.filter(w=>w.base==='bank'),
+    phrases:sample.phrases.slice(0,1),sentences:sample.sentences.slice(1)},
+    {skipBoot:true,announce:false});
+  ranges.word=getRange(habit.base);
+  ranges.phrase=getRange(phrase.text);
+  ranges.sentence=getRange(sentence.text);
+  practice.phrase=phrase;
+  const sent=sentenceAt(ranges.sentence[0]);
+  AI.grammar.set(sent.key,normalizeGrammar(sentence.grammar,sent.text));
+  AI.tr.set(sent.key,sentence.zh);
+  railScrollEl.scrollTop=0;
+  practice.start();
+}
+$('read-preview').onclick=$('practice-zh').onclick=$('practice-translation').onclick=beginPractice;
+
 $('back-welcome').onclick = () => switchExample(false);
 
 function renderRail(anchor = railAnchor()) {
@@ -1786,7 +1883,7 @@ function renderRail(anchor = railAnchor()) {
   $('words').innerHTML = treeHtml(roots, new Set());
   selectedPositions = words.flatMap(w => w.gis).sort((a,b) => a-b);
   stopFollowingMotion();
-  if(view.active && state.doc)approval(usageId,JSON.stringify([words.map(w=>[w.base,activeGi(w),w.knowledge?.map(s=>[s.pos,s.definition,s.occurrenceIds])]),phrases.map(p=>[phraseKey(p),p.zh]),sents.map(s=>[s.key,AI.tr.get(s.key)])]));
+  if(!practice && view.active && state.doc)approval(usageId,JSON.stringify([words.map(w=>[w.base,activeGi(w),w.knowledge?.map(s=>[s.pos,s.definition,s.occurrenceIds])]),phrases.map(p=>[phraseKey(p),p.zh]),sents.map(s=>[s.key,AI.tr.get(s.key)])]));
   // Position and frequency stay intact when only the contextual POS changes.
   for(const slice of $('hl').children){
     const gi=Number(slice.dataset.gi), t=state.doc.tokens[gi];
@@ -1833,7 +1930,7 @@ function renderRail(anchor = railAnchor()) {
     }
   }
   syncRailTitle();
-  if(view.active && !leaving){review?.schedule();clearTimeout(aiTimer);aiTimer=setTimeout(queueAi,0)}
+  if(!practice && view.active && !leaving){review?.schedule();clearTimeout(aiTimer);aiTimer=setTimeout(queueAi,0)}
 }
 
 // ---- 默认标注：按当前「词频来源」分档，四档互斥 + 一档词频表外，档位可多选叠加 ----
@@ -1955,6 +2052,7 @@ function applyAuto(bands, reason = '档位') {
       // Level 4（来源词表里没有）只在手工点它时才进，默认不圈
       if (!band || !state.bands.has(band)) continue;
       state.words.set(t.base, { base: t.base, pos: t.pos, gis: occurrencesOfBase(t.base), via: null });
+      if(practice)preparePracticeWord(state.words.get(t.base));
       state.auto.add(t.base);
     }
   }
@@ -1963,6 +2061,26 @@ function applyAuto(bands, reason = '档位') {
   // 自动标注换了档，原来那条卡可能已经不在选中里了
   state.focus = null;
   paint(); renderRail(); queueDraftSave();
+  if(practice){
+    if(!state.words.size && state.bands.size===BAND_ORDER.length){
+      for(const word of sampleArticle(true).words){
+        const gis=occurrencesOfBase(word.base);
+        if(!gis.length)continue;
+        const w={base:word.base,pos:word.pos,gis,gi:gis[0]};
+        preparePracticeWord(w);
+        state.words.set(w.base,w);
+      }
+      paint();renderRail();
+    }
+    if(state.words.size<3 && state.bands.size<BAND_ORDER.length){
+      $('level-label').textContent='这一档词较少，请划过更多档位';
+      return;
+    }
+    setFrequency(false);
+    railScrollEl.scrollTop=0;
+    practice.next();practice.suppress();
+    return;
+  }
   if (!active) return;
   const src = activeSource();
   const label = bandLabel(state.bands);
@@ -2026,16 +2144,18 @@ $('picker-reset').onclick = () => {
   $('picker-status').textContent = '已恢复推荐';
 };
 function closePicker() {
+  $('picker-save').hidden=$('picker-sentence').hidden=false;
   picking = null;
   picker.close();
 }
-picker.addEventListener('cancel', () => { picking = null; });
+picker.addEventListener('cancel', () => { picking = null; $('picker-save').hidden=$('picker-sentence').hidden=false; });
 $('picker-cancel').onclick = closePicker;
 $('picker-sentence').onclick = () => {
   const sent = sentenceAt(picking.words[0].gi);
   closePicker();
   if (state.sentences.has(sent.key)) focusEntry('s', sent.key);
   else toggleSentence(sent);
+  if(practice)practice.next();
 };
 function removePicked(old) {
   const key = phraseKey(old);
@@ -2054,6 +2174,7 @@ $('picker-remove').onclick = () => {
 };
 $('picker-save').onclick = () => {
   const { words, keep, old } = picking;
+  if(practice && keep.size!==3){$('picker-status').textContent='请点「全选」，再收录这三个词';return}
   const match = selectedPhrase(state.doc, words, keep);
   if (!match) return;
   closePicker();
@@ -2069,7 +2190,9 @@ $('picker-save').onclick = () => {
     }
     return;
   }
+  if(practice)Object.assign(match,practice.phrase);
   collectPhrase(match, old);
+  if(practice)practice.next();
 };
 
 function collectPhrase(match, old) {
@@ -2135,7 +2258,7 @@ function routeSelection(gis) {
   updatePicker();
   picker.showModal();
   pickerWords.scrollTop = 0;
-  if (!known && !old && words.length >= 3 && words.length <= 12 && AI.configured) {
+  if (!practice && !known && !old && words.length >= 3 && words.length <= 12 && AI.configured) {
     suggestGap(picking);
   }
 }
@@ -2320,7 +2443,7 @@ view.listen(document,'mouseup', () => {
   if (!gis.length) return;
   suppressClick = true;
   setTimeout(() => { suppressClick = false; }, 0);
-  routeSelection(gis);
+  if(practice)practice.drag(gis);else routeSelection(gis);
 });
 
 docEl.addEventListener('click', (e) => {
@@ -2378,7 +2501,7 @@ function endTouchDrag(e) {
   const gis = drag.last && drag.last.length ? drag.last : [drag.from];
   suppressClick = true;
   setTimeout(() => { suppressClick = false; }, 0);
-  routeSelection(gis);
+  if(practice)practice.drag(gis);else routeSelection(gis);
 }
 
 docEl.addEventListener('pointerdown', (e) => {
@@ -2717,12 +2840,14 @@ function snapshotDraft() {
 }
 
 function saveDraftNow() {
+  if(practice)return;
   if (restoring || !view.active || view.loading) return;
   const snap = snapshotDraft();
   if (snap) saveSelectDraft(snap);
 }
 
 function queueDraftSave() {
+  if(practice)return;
   if (restoring) return;
   clearTimeout(draftTimer);
   draftTimer = setTimeout(saveDraftNow, 400);
@@ -3141,7 +3266,7 @@ function boot(text,id,restored=false,styles=[]) {
   }
   review = createReview({
     doc: state.doc, dict,
-    selected: () => [...state.words.values()].filter(w=>!AI.forced.has(w.base)).flatMap(reviewTargets),
+    selected: () => practice ? [] : [...state.words.values()].filter(w=>!AI.forced.has(w.base)).flatMap(reviewTargets),
     available: () => reviewOnline,
     changed: () => { laterRail(); queueDraftSave(); },
   });
@@ -3215,6 +3340,7 @@ const historyDrawer = view.drawer = mountHistoryDrawer({
 
 // 浏览器后退可能直接恢复缓存的页面，不能用旧编号覆盖刚保存的草稿。
 view.leave = () => {
+  practice?.stop();
   stopDivider();
   clearTimeout(revealTimer);
   stopRows();

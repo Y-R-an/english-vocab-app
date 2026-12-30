@@ -874,3 +874,39 @@ html[data-input=mouse] .edit-bar button:hover,.edit-bar button:is([aria-pressed=
   }
   @keyframes rail-detail-in {from {opacity:0;translate:0 -5px} to {opacity:1;translate:0 0}}
 }
+
+/* Guided practice uses a viewport spotlight without filtering text or the canvas. */
+#practice-translation,#practice-zh {display:block;background:none;border:0;padding:0;margin-top:.45em;color:var(--ink-soft);font:inherit;font-size:.86em;line-height:1.55;text-align:left;cursor:pointer}
+#practice-translation[hidden]{display:none}
+#practice-translation {padding:0 12px;font-size:1em}
+#practice-translation span {display:block}
+#practice-zh:hover,#practice-translation:hover {color:var(--ink)}
+html[data-practice] #phrase-picker[open] ~ #practice {visibility:hidden}
+html[data-practice] #frequency .freq-actions {display:none}
+html[data-practice] #practice [data-story] {margin:0;background:transparent;color:inherit;font-size:13px;padding:5px}
+#practice {position:fixed;inset:0;z-index:1200;pointer-events:none;color:var(--ink);font:15px/1.55 var(--serif)}
+.practice-light {position:absolute;border-radius:var(--frame-radius,24px);box-shadow:0 0 0 200vmax rgb(30 27 25 / .23),0 0 18px 2px #fff9,inset 0 0 0 1px #fffb}
+#practice section {
+  position:absolute;box-sizing:border-box;overflow:auto;overscroll-behavior:contain;
+  pointer-events:auto;padding:16px 19px;border-radius:23px;background:#fffdf8;
+  box-shadow:0 10px 44px #31221524,0 1px 6px #38211812;
+}
+[data-theme=dark] #practice section {background:#292826;color:#faf7ed}
+#practice header,#practice footer {display:flex;align-items:center;justify-content:space-between;gap:8px}
+#practice small {color:var(--ink-soft);font:12px system-ui}
+#practice strong {font-size:1.24em;font-weight:600}
+#practice p {margin:5px 0 12px;overflow-wrap:anywhere}
+#practice button {border:0;border-radius:99px;padding:6px 13px;font:14px system-ui;min-height:36px;background:transparent;color:inherit;cursor:pointer}
+#practice header button {margin-right:-9px}
+#practice footer button {background:var(--ink);color:var(--paper,#fff);margin-left:auto}
+#practice button[hidden] {display:none}
+#practice button:active {transform:scale(.97)}
+#doc .tk[data-practice] {background:rgb(247 186 78 / .28);box-shadow:inset 0 -2px #bf812e;border-radius:.16em}
+html[data-practice] #reading-divider {visibility:hidden}
+html[data-practice] #src h1,html[data-practice] #src h2 {text-decoration:underline;text-decoration-color:#dfae6b;text-underline-offset:.18em}
+html[data-practice] #phrase-picker [hidden]{display:none!important}
+@media(max-height:500px),(max-width:500px){
+  #practice section {padding:10px 15px;font-size:14px}
+  #practice strong {font-size:17px}
+}
+@media print {#practice{display:none}}

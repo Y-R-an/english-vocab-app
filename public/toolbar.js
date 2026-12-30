@@ -274,7 +274,7 @@ function mountAutoHide(nav){
   }
   function arm(){
     clearTimeout(timer);
-    if(!target || mobile || over || active || gesture ||
+    if(root.hasAttribute('data-practice') || !target || mobile || over || active || gesture ||
        (keyboard && nav.contains(document.activeElement)))return;
     timer=setTimeout(collapse,idle);
   }
@@ -359,6 +359,7 @@ function mountAutoHide(nav){
     if(editing)collapse();
     else wake();
   }
+  window.addEventListener('folio-practice',()=>root.hasAttribute('data-practice')?wake():arm());
   window.addEventListener('folio-editor',syncEditor);
   window.addEventListener('folio-view',()=>{refreshMotion();syncEditor();arm()});
   // An initial desktop load and a view switch must never summon the rail.

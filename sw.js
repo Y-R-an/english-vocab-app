@@ -1,5 +1,5 @@
 // Folio 的 PWA service worker：外壳立即装好；词库在后台补，API 永不走缓存。
-const CACHE = 'evs-pwa-v125';
+const CACHE = 'evs-pwa-v126';
 const SHELL = [
   '/public/spring.js','/public/guide.js','/public/vocabulary.js','/public/approval.js','/public/workspace.js','/public/contact.js','/public/toolbar.js','/public/toolbar.css',
   '/public/ambient.js','/public/light-field.js','/public/ledger.js','/public/custom.js','/public/reading.js',
@@ -22,7 +22,7 @@ const SHELL = [
   '/subject/h_politics/', '/subject/english/',
   '/public/flow.css', '/public/flow.js', '/public/lib/store.js', '/public/plain.css',
   '/public/theme.js', '/public/legal.html', '/public/legal.js',
-  '/public/demo-data.js', '/public/pwa.js', '/public/runtime.js', '/public/offline.html',
+  '/public/demo-data.js', '/public/practice.js', '/public/pwa.js', '/public/runtime.js', '/public/offline.html',
   '/public/icons/icon-192.png', '/public/icons/icon-512.png', '/public/icons/apple-touch-icon.png',
   '/public/icons/icon-32.png', '/public/icons/icon-64.png', '/public/icons/icon-maskable-512.png',
   '/public/icons/folio.svg', '/public/icons/folio-mark.svg',

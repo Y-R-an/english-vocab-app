@@ -60,11 +60,21 @@ export function mountGuide() {
       <div class="guide-sample"><div aria-live="polite"></div><button data-demo></button></div>
       <details><summary>更多操作</summary><p></p></details>
     </div>
-    <div class="guide-foot"><button data-prev>上一步</button><span></span><button data-next>下一步</button></div>`;
+    <div class="guide-foot"><button data-practice-start hidden>动手练习</button><button data-prev>上一步</button><span></span><button data-next>下一步</button></div>`;
   document.body.append(dialog);
   const get = selector=>dialog.querySelector(selector);
   const prev=get('[data-prev]'), next=get('[data-next]'), demo=get('[data-demo]');
   let index, preview, automatic;
+  function syncPractice(){
+    const enabled=index===0 && automatic && !!document.querySelector('#preview-link:not([hidden]) #read-preview') && !!document.getElementById('welcome-pencil');
+    get('[data-practice-start]').hidden=!enabled;
+    prev.hidden=enabled;
+  }
+  window.addEventListener('folio-welcome-ready',syncPractice);
+  get('[data-practice-start]').onclick=()=>{
+    finish();
+    document.getElementById('read-preview')?.click();
+  };
   function example(on) {
     preview=on;
     get('.guide-sample div').innerHTML=steps[index][on ? 6 : 5];
@@ -82,6 +92,7 @@ export function mountGuide() {
     get('.guide-body').scrollTop=0;
     get('.guide-foot span').textContent=(i+1)+' / '+steps.length;
     prev.disabled=i===0;
+    syncPractice();
     next.textContent=i===steps.length-1 ? '完成' : '下一步';
     get('[data-exit]').textContent=automatic && i<steps.length-1 ? '跳过' : '关闭';
     example(false);
