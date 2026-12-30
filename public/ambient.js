@@ -57,14 +57,68 @@ window.addEventListener('pagehide', () => {
   try { sessionStorage.setItem(motionKey, JSON.stringify(snapshot(field))); } catch {}
 });
 
-function draw() {
+// Only the current samples are retained. Projection and smoothing share
+// the existing field tick; no sensor event touches layout or starts a loop.
+let tiltX=0,tiltY=0,targetX=0,targetY=0,neutral,sampleTime=0;
+let pagePulse=0,menuPulse=0,menuX=0;
+function resetTilt(){neutral=null;targetX=targetY=0}
+function sample(event){
+  if(!Number.isFinite(event.beta)||!Number.isFinite(event.gamma))return;
+  const angle=screen.orientation?.angle ?? window.orientation ?? 0;
+  if(!neutral || neutral.angle!==angle)neutral={angle,b:event.beta,g:event.gamma};
+  const x=event.gamma-neutral.g, y=(event.beta-neutral.b+540)%360-180;
+  const r=angle*Math.PI/180;
+  const limit=v=>Math.min(1,Math.max(-1,v/24));
+  targetX=limit(x*Math.cos(r)+y*Math.sin(r));
+  targetY=limit(y*Math.cos(r)-x*Math.sin(r));
+  sampleTime=performance.now();
+}
+function mountTilt(toggle){
+  const box=document.getElementById('light-tilt');
+  if(!box || !window.DeviceOrientationEvent || !isSecureContext)return;
+  box.parentElement.hidden=false;
+  let granted=false;
+  function sync(){
+    window.removeEventListener('deviceorientation',sample);
+    resetTilt();
+    box.disabled=motion.matches || root.hidden;
+    if(granted && box.checked && !box.disabled && !document.hidden)
+      window.addEventListener('deviceorientation',sample,{passive:true});
+  }
+  box.onchange=async()=>{
+    if(box.checked && !granted){
+      try{
+        const api=window.DeviceOrientationEvent;
+        granted=!api.requestPermission || await api.requestPermission()==='granted';
+      }catch{granted=false}
+      if(!granted)box.checked=false;
+    }
+    sync();
+  };
+  toggle?.addEventListener('change',sync);
+  document.addEventListener('visibilitychange',sync);
+  motion.addEventListener('change',sync);
+  window.addEventListener('orientationchange',resetTilt);
+  sync();
+}
+function draw(now,dt) {
+  if(now-sampleTime>1500)resetTilt();
+  const blend=1-Math.exp(-dt/230);
+  tiltX+=blend*(targetX-tiltX);tiltY+=blend*(targetY-tiltY);
+  const pulse=t=>motion.matches || !t?0:Math.sin(Math.min(1,(now-t)/650)*Math.PI)**2;
+  const global=pulse(pagePulse),local=pulse(menuPulse);
+  const dx=motion.matches?0:tiltX*.022+global*.012;
+  const dy=motion.matches?0:tiltY*.018;
+
   const data = pixels.data;
   const active = waves.filter(w => w.weight > 0);
   for (let x = 0; x < width; x++) {
     column.fill(0);
+    const u=(x+.5)/width;
+    const spread=local?local*.018*Math.exp(-24*(u-menuX)**2):0;
     for (const w of active) {
-      const crest = -Math.sin(2 * Math.PI * w.cycles * ((x + 0.5) / width - 0.5) + w.phase);
-      const edge = w.center - w.amplitude * crest;
+      const crest = -Math.sin(2 * Math.PI * w.cycles * (u-.5+dx*(1+w.amplitude)) + w.phase);
+      const edge = Math.max(0,Math.min(.999,w.center-w.amplitude*(crest+global*.085)+dy*(.7+u*.6)-spread));
       // 在各自的峰顶提高局部权重，让占比较小的波也能从下方透出来。
       const prominence = 1 + 0.72 * crest;
       const colorWeight = prominence * prominence * w.influence * w.layer;
@@ -123,7 +177,7 @@ function tick(now) {
     resizePending = false;
   }
   const moving = advance(field, dt, viewportWidth, viewportHeight, motion.matches);
-  draw();
+  draw(now,dt);
   if (moving) schedule();
 }
 function schedule() {
@@ -221,6 +275,13 @@ export function mountLight() {
     schedule();
   }));
   const toggle = document.getElementById('light-enable');
+  document.addEventListener('folio-menu',e=>{
+    if(motion.matches || root.hidden || !lastCount)return;
+    const rect=e.detail.getBoundingClientRect();
+    menuX=(rect.x+rect.width/2)/innerWidth;
+    menuPulse=performance.now();
+  });
+  window.addEventListener('folio-view',()=>{pagePulse=performance.now()});
   if (toggle) {
     toggle.checked = !root.hidden;
     toggle.onchange = () => {
@@ -232,4 +293,5 @@ export function mountLight() {
       } catch {}
     };
   }
+  mountTilt(toggle);
 }

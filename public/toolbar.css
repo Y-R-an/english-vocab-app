@@ -30,6 +30,7 @@ body > :is(.dock,.act-dock) {display:none}
   .workspace-start a {color:inherit;margin-left:8px;animation:offer-retry 10s step-end}
   @keyframes offer-retry {from {visibility:hidden} to {visibility:visible}}
   html[data-tools] body:not(.print-a4) {
+    display:flow-root;
     --dock-size:var(--tool-size);
     --corner-icon:var(--tool-icon);
     --corner-gap:var(--tool-gap);
@@ -45,6 +46,8 @@ body > :is(.dock,.act-dock) {display:none}
     background:var(--focus-tone) !important;
     transition:background-color var(--material-time) var(--tool-ease);
   }
+  html[data-tools] {background:var(--focus-tone);transition:background-color var(--material-time) var(--tool-ease)}
+  html[data-tools][data-theme=dark] {background:#191919}
   html[data-tools] .flow-select .stage {background:transparent}
   html[data-tools][data-theme=dark] body:not(.print-a4) {
     --surface-button:#242424de;--surface-float:#242424ed;--surface-dark:#242424de;
@@ -60,7 +63,7 @@ body > :is(.dock,.act-dock) {display:none}
     --material-time:1600ms;
     --field-transition:1600ms cubic-bezier(.45,0,.65,1);
   }
-  html[data-tools] .edge-light {opacity:var(--field-alpha);transition:opacity var(--field-transition,var(--material-time) var(--tool-ease))}
+  html[data-tools] .edge-light {position:fixed;inset:-3px;width:auto;height:auto;transform:none;scale:none;pointer-events:none;opacity:var(--field-alpha);transition:opacity var(--field-transition,var(--material-time) var(--tool-ease))}
   html[data-tools] body:not(.print-a4) :is(#paper,.paper,.stage,#rail::before,#rail .rail-glass) {
     transition:background-color var(--material-time) var(--tool-ease);
   }
@@ -157,11 +160,11 @@ body > :is(.dock,.act-dock) {display:none}
   #pagenav [data-tool][aria-expanded=true] {
     box-shadow:var(--press)!important;background:#ffffff0c!important;
   }
-  #pagenav [data-tool]:hover:where(:not(:disabled)) {
+  html:not([data-input=touch]) #pagenav [data-tool]:hover:where(:not(:disabled)) {
     background:#ffffffd9!important;
     box-shadow:inset 0 0 0 1px #30303020,0 2px 7px #24242421!important;
   }
-  html[data-theme=dark] #pagenav [data-tool]:hover:where(:not(:disabled)) {
+  html[data-theme=dark]:not([data-input=touch]) #pagenav [data-tool]:hover:where(:not(:disabled)) {
     background:#ffffff32!important;box-shadow:inset 0 0 0 1px #ffffff42,0 2px 7px #0003!important;
   }
   #pagenav [data-tool]:active {background:#ffffff85!important;box-shadow:var(--press)!important}
@@ -174,7 +177,12 @@ body > :is(.dock,.act-dock) {display:none}
   html[data-tools=side] body:not(.print-a4) > :is(#stage,.scroll,.preview-surface) {
     max-width:calc(100vw - 2 * var(--side-inset));
   }
+  /* Leave the same inset between the bottom bar and both paper edges. */
+  @media (orientation:portrait) {
+    #pagenav {--tool-edge:26px}
+  }
   html[data-tools=bottom] body:not(.print-a4) {
+    --frame-radius:calc(var(--bar-height) / 2);
     --corner-direction:row;
     --frame-height:calc(100dvh - var(--frame-top) - var(--bar-height) - var(--safe-b) - 22px);
   }
@@ -187,13 +195,22 @@ body > :is(.dock,.act-dock) {display:none}
   html:not([data-tools=side]) #pagenav .tool-strip > [data-group] {flex-direction:row}
   html:not([data-tools=side]) #pagenav .tool-global {justify-self:start}
   html:not([data-tools=side]) #pagenav [data-group=actions] {justify-self:end}
-  #pagenav .tool-strip {display:contents}
+  html[data-tools=side] #pagenav .tool-strip {
+    position:absolute;inset:0;display:flex;align-items:center;flex-direction:column;
+    gap:var(--group-gap);padding:var(--tool-pad);border-radius:inherit;box-sizing:border-box;
+    overflow-y:auto;overflow-x:hidden;overscroll-behavior-y:contain;scrollbar-width:none;
+    scroll-padding-block:var(--tool-pad);scroll-snap-type:y proximity;
+  }
+  html[data-tools=side] #pagenav [data-tool] {scroll-snap-align:start}
+  html[data-tools=side] #pagenav .token-face {scroll-snap-align:end}
   html[data-tools=bottom] #pagenav .tool-strip {
     position:absolute;inset:0;display:flex;gap:var(--group-gap);
     padding:var(--tool-pad);border-radius:inherit;box-sizing:border-box;
     overflow-x:auto;overflow-y:hidden;scrollbar-width:none;overscroll-behavior-x:contain;
-    scroll-padding-inline:var(--tool-pad);
+    scroll-padding-inline:var(--tool-pad);scroll-snap-type:x proximity;
   }
+  html[data-tools=bottom] #pagenav [data-tool] {scroll-snap-align:start}
+  html[data-tools=bottom] #pagenav .token-face {scroll-snap-align:end}
   #pagenav .tool-strip::-webkit-scrollbar {display:none}
   #pagenav .tool-strip > [data-group] {flex:none}
   /* Popovers use fixed viewport coordinates, regardless of which row owns the button. */
@@ -236,14 +253,14 @@ body > :is(.dock,.act-dock) {display:none}
   html[data-tools] .tool-pop :is(.act-mini,.act-wide-primary,.freq-actions button,.token-ai button) {border-radius:12px;min-height:32px}
   body .tool-pop :is(.act-pop-head,.freq-top,.history-head,.token-ai) {border-color:var(--tool-line);gap:8px}
   body .tool-pop :is(.act-services,.paper-fields,#watermark-settings,.act-line) {border-color:var(--tool-line)}
-  body .tool-pop :is(button,.hist-set-row,.ai-set):not(:disabled):hover {background-color:#fff7}
+  html:not([data-input=touch]) body .tool-pop :is(button,.hist-set-row,.ai-set):not(:disabled):hover {background-color:#fff7}
   body .tool-pop :is(input[type=range],input[type=checkbox]) {accent-color:#74746d}
   body .tool-pop :is(.history-list,.hist-set-body) {overscroll-behavior:contain}
   #pagenav .tool-pop :is(.act-mini,.act-wide-primary,.act-seg button.on),#history .hist-new {
     border-color:var(--tool-line);background:#ffffff85;color:var(--tool-ink);box-shadow:inset 0 0 0 1px var(--tool-line);
   }
   #pagenav .tool-pop .act-seg button.on {box-shadow:var(--press);background:#00000009}
-  #pagenav .tool-pop :is(.act-seg button,.act-mini,.act-wide-primary):hover {background:#fff9}
+  html:not([data-input=touch]) #pagenav .tool-pop :is(.act-seg button,.act-mini,.act-wide-primary):hover {background:#fff9}
   #pagenav .dock-icon,#pagenav .act-ico {justify-self:center}
   #pagenav [data-group] .dock-item:has([data-tool][hidden]),
   #pagenav [data-group] .act-slot:has([data-tool][hidden]) {display:none}
@@ -264,13 +281,20 @@ body > :is(.dock,.act-dock) {display:none}
 @media screen {
   #pagenav [data-tool][aria-disabled=true] {color:var(--muted)!important;cursor:not-allowed;background:none!important;box-shadow:none!important}
   #pagenav .tool-cursor {background:var(--shine-on);box-shadow:inset 0 1px 4px #30271b29}
-  html[data-tools] #pagenav [data-tool]:not([aria-disabled=true]):not(:disabled):hover {
+  html[data-tools]:not([data-input=touch]) #pagenav [data-tool]:not([aria-disabled=true]):not(:disabled):hover {
     background:color-mix(in srgb,var(--tool-ink) 7%,transparent)!important;box-shadow:none!important;
   }
   html[data-tools] #pagenav [data-tool][aria-current=page] {box-shadow:none!important}
-  .flow-select #rail .rail-bar {position:absolute;inset:0 0 auto 0;padding:0 0 0 10px;z-index:8;pointer-events:none}
+  .flow-select #rail .rail-bar {
+    position:absolute;inset:0 0 auto 0;padding:0 0 0 10px;z-index:8;pointer-events:none;
+    display:grid;grid-template-rows:var(--rail-head);grid-template-columns:minmax(0,1fr);
+    grid-auto-flow:column;grid-auto-columns:max-content;align-items:center;
+    -webkit-text-size-adjust:100%;text-size-adjust:100%;
+  }
+  .flow-select #rail .rail-bar > * {grid-row:1;align-self:center}
+  .flow-select #rail .rail-bar #rail-mini {position:static;transform:none;margin:0}
   .flow-select #rail .rail-bar > :not(.rail-title) {pointer-events:auto}
-  .flow-select #rail .rail-bar .rail-title {min-width:0;font-size:clamp(19px,1.9vw,28px);white-space:nowrap}
+  .flow-select #rail .rail-bar .rail-title {grid-column:1;display:block;position:static;height:auto;margin:0;padding:0;line-height:1.2;min-width:0;font-size:clamp(19px,1.9vw,28px);white-space:nowrap}
   .flow-select #rail .rail-sec>.rail-title {
     display:flex;position:static;margin:0;padding:0 0 0 10px;
     background:transparent;font-size:clamp(19px,1.9vw,28px);
@@ -395,9 +419,14 @@ html[data-theme=dark] #folio-guide {--gd-ink:#faf7ee;--gd-soft:#c5bfb4;--gd-tint
     --float-clearance: calc(var(--bar-height) + var(--safe-b) + 28px);
   }
   html[data-tools]:not([data-tools=side]) body:is(.flow-select,.flow-exam,.flow-sheet):not(.print-a4) #pagenav {
-    --bar-inset: calc(var(--frame-bottom) + 12px);
+    --bar-inset:calc(var(--frame-bottom) + 14px);
+    --tool-radius:calc(var(--bar-height) / 2);
+    /* Keep the ink behind the floating surface out of the button layer,
+       even where WebKit drops the scroller's composite mask. */
+    --tool-surface:color-mix(in srgb,var(--base-tone) 45%,white);
     bottom: var(--bar-inset);
   }
+  html[data-tools=bottom][data-theme=dark] body:not(.print-a4) #pagenav {--tool-surface:#282828}
   /* 允许最后一行滚过悬浮栏，纸面和滚动区域延伸到栏后。 */
   html[data-tools] body:not(.print-a4) :is(#scroll,#src,#rail-scroll,.scroll>.paper,.preview-surface>.stage) {
     scroll-padding-bottom:var(--float-clearance);
@@ -434,7 +463,7 @@ html[data-theme=dark] #folio-guide {--gd-ink:#faf7ee;--gd-soft:#c5bfb4;--gd-tint
   }
   .flow-select:not(.history-open) #reading-divider {
     display:grid; place-items:center; align-self:center; position:relative; z-index:4;
-    transform:translateX(-50%); height:104px; cursor:col-resize; touch-action:none; user-select:none; -webkit-user-select:none;
+    justify-self:start; width:40px;transform:translateX(-50%); height:104px; cursor:col-resize; touch-action:none; user-select:none; -webkit-user-select:none;
   }
   .flow-select.history-open #stage #rail {grid-column:3}
 }
@@ -544,7 +573,7 @@ html[data-theme=dark] #folio-guide {--gd-ink:#faf7ee;--gd-soft:#c5bfb4;--gd-tint
 }
 
 @media screen {
-  #pagenav, #pagenav [data-tool] {touch-action:none}
+  #pagenav, #pagenav [data-tool] {touch-action:pan-y pinch-zoom}
   html[data-tools=bottom] #pagenav,html[data-tools=bottom] #pagenav [data-tool] {touch-action:pan-x pinch-zoom}
 }
 
@@ -572,4 +601,70 @@ html[data-theme=dark] #folio-guide {--gd-ink:#faf7ee;--gd-soft:#c5bfb4;--gd-tint
   }
   #pagenav .token-currency {font-size:min(9px,calc(var(--tool-size) * .26))}
   #pagenav .dock-badge {font-size:9px;min-width:14px;height:14px;line-height:14px;padding:0 3px}
+}
+
+@media screen {
+  /* Keep native inertial scrolling and a constant gutter. */
+  html[data-tools] body:not(.print-a4) :is(#scroll,#src,#rail-scroll,.flow-exam .paper,.preview-surface .stage,.history-list,.hist-set-body,.cost-log,.tool-pop) {
+    --thumb:transparent;
+    scrollbar-color:var(--thumb) transparent;
+    scrollbar-width:thin;
+  }
+  html[data-tools] body:not(.print-a4) :is(#scroll,#src,#rail-scroll,.flow-exam .paper,.preview-surface .stage,.history-list,.hist-set-body,.cost-log,.tool-pop):is([data-scrolling],[data-near]) {
+    --thumb:color-mix(in srgb,var(--tool-ink) 28%,transparent);
+
+  }
+  :is(#scroll,#src,#rail-scroll,.flow-exam .paper,.preview-surface .stage,.history-list,.hist-set-body,.cost-log,.tool-pop)::-webkit-scrollbar {width:5px;height:5px}
+  :is(#scroll,#src,#rail-scroll,.flow-exam .paper,.preview-surface .stage,.history-list,.hist-set-body,.cost-log,.tool-pop)::-webkit-scrollbar-thumb {border-radius:999px;background:var(--thumb)}
+  .flow-select #rail :is(#aa,#rail-mini,#rail-follow,.acts button,.rw,.tagline span),
+  .flow-sheet :is(.act-seg button,.act-seg,.sent .marks span,.paper-fields button,.act-mini,.act-wide-primary),
+  .flow-select .reading-size button {border-radius:999px}
+  html[data-input=touch] #rail .list li:is([data-kind=w],[data-kind=p]) > .g > .acts {display:none!important}
+  html[data-input=touch] #rail:not(.mini) li[data-actions] {flex-wrap:wrap;row-gap:4px}
+  html[data-input=touch] #rail:not(.mini) li[data-actions] > .acts {
+    display:flex;align-items:center;justify-content:flex-end;flex:1 0 100%;flex-wrap:wrap;
+    gap:4px;margin:0;opacity:1;grid-column:1/-1;
+  }
+  html[data-input=touch] #rail:not(.mini) li[data-actions] > .acts button {
+    position:static;display:grid;place-items:center;box-sizing:border-box;flex:0 0 44px;
+    width:44px;height:44px;padding:0;margin:0;opacity:1;border-radius:50%;
+  }
+  html[data-input=touch] #rail li[data-actions] > .acts button:disabled {opacity:.35}
+  html[data-input=touch] #rail.mini li > .acts {display:none}
+  html[data-input=touch] #rail li[data-kind]:not(.on):hover,
+  html[data-input=touch] #rail .acts button:hover {background:transparent!important;box-shadow:none!important}
+  html[data-input=touch] :is(.tool-pop,.history) [data-press],
+  html[data-input=touch] #rail li[data-kind][data-press],
+  html[data-input=touch] #rail button[data-press],html[data-input=touch] #pagenav [data-tool][data-press] {
+    background:var(--shine-down,#ffffff80)!important;transition-duration:0s!important;
+  }
+}
+@media screen and (prefers-reduced-motion:no-preference) {
+  html[data-input=touch] #rail li[data-actions] > .acts {animation:rail-detail-in 240ms var(--spring-panel)}
+}
+
+@media screen and (orientation:landscape) and (min-height:375px) and (max-height:510px) {
+  html[data-tools=side] body:is(.flow-select,.flow-exam,.flow-sheet):not(.print-a4) {
+    --symmetric-safe:max(var(--safe-t),var(--safe-b));
+    --frame-top:max(var(--frame-margin),calc(var(--symmetric-safe) + 4px));
+    --frame-bottom:var(--frame-top);
+  }
+  html[data-tools=side] body:not(.print-a4) #pagenav {top:var(--symmetric-safe);bottom:var(--symmetric-safe)}
+}
+@media screen {
+  #pagenav .tool-strip {scrollbar-width:none}
+  #pagenav::after {
+    content:"";position:absolute;pointer-events:none;opacity:0;transition:opacity .2s;
+    background:var(--tool-ink);border-radius:999px;
+  }
+  #pagenav:has(.tool-strip[data-scrolling])::after {opacity:.28}
+  html[data-tools=side] #pagenav::after {right:2px;top:var(--track-at);height:var(--track-size);width:2px}
+  html[data-tools=bottom] #pagenav::after {bottom:2px;left:var(--track-at);width:var(--track-size);height:2px}
+}
+
+@media screen and (prefers-reduced-motion:no-preference) {
+  :is(#scroll,#src,#rail-scroll,.history-list,.hist-set-body,.cost-log) {transition:scrollbar-color 200ms ease}
+}
+@media screen and (forced-colors:active) {
+  html[data-tools] body * {scrollbar-color:auto!important}
 }

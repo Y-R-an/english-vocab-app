@@ -44,6 +44,7 @@ const ASIDE_HTML =
   '<button type="button" class="hist-set-row" id="cost-detail">费用统计 <i>›</i></button>' +
   '<h3>应用</h3>' +
   '<label class="hist-set-row light-choice">词性环境光<input type="checkbox" id="light-enable"></label>' +
+  '<label class="hist-set-row light-choice" hidden>倾斜视差（本次使用）<input type="checkbox" id="light-tilt"></label>' +
   '<button class="hist-set-row" id="guide-replay" type="button"><span>回放使用引导</span><i aria-hidden="true">›</i></button>' +
   '<button class="hist-set-row" id="pwa-install" type="button" hidden><span>安装到桌面</span><i aria-hidden="true">›</i></button>' +
   '<a class="hist-set-row" href="mailto:hi@folio.app?subject=Folio%20%E5%8F%8D%E9%A6%88"><span>反馈</span><i aria-hidden="true">›</i></a>' +

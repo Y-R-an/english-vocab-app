@@ -48,7 +48,7 @@ function mountDivider(){
     const saved=readJSON(localStorage,config.key);
     config.preferred=Number.isFinite(saved)?saved:config.initial;
   }
-  let mode,stops,current,span,drag,timer,motion;
+  let mode,stops,current,span,drag,timer,motion,compact;
   const nearest=value=>stops.reduce((a,b)=>Math.abs(value-b)<Math.abs(value-a)?b:a);
   const coordinate=e=>mode===rows?e.clientY:e.clientX;
   function finish(){
@@ -100,6 +100,7 @@ function mountDivider(){
     grip.setAttribute('aria-valuenow',next);
     grip.setAttribute('aria-valuetext','原文 '+next+'%');
     if(before)spring(before);
+    view.reflow?.();
   }
   function save(next){
     mode.preferred=next;
@@ -116,24 +117,33 @@ function mountDivider(){
   }
   function resize(){
     if(!view.active || !stage.clientWidth)return;
+    const stacked=getComputedStyle(stage).display==='flex';
+    const nextMode=stacked?rows:columns;
+    // The hit target extends over both panes. Only the grid gap consumes space.
+    const style=getComputedStyle(stage);
+    const available=stacked?stage.clientHeight:stage.clientWidth-parseFloat(style.getPropertyValue('--rail-gap'))-12;
+    if(mode===nextMode && span===available)return;
     stop();
     finish();
-    const stacked=getComputedStyle(stage).display==='flex';
-    mode=stacked?rows:columns;
+    mode=nextMode;
     stage.toggleAttribute('data-stacked',stacked);
-    span=stacked?stage.clientHeight:stage.clientWidth-grip.offsetWidth-12;
-    // Preserve useful space for both panes, including a visible list header.
-    const minimum=stacked?Math.min(160,span*.36):Math.min(250,span*.46);
-    const remaining=stacked?Math.min(216,span*.46):Math.min(220,span*.46);
-    stops=mode.stops.filter(n=>span*n/100>=minimum && span*(100-n)/100>=remaining);
-    if(stops.length<2)stops=[46,54];
+    span=available;
+    compact=!stacked && span<740;
+    const minimum=stacked?Math.min(160,span*.36):Math.min(compact?195:250,span*.43);
+    const remaining=stacked?Math.min(216,span*.46):Math.min(220,span*.43);
+    const candidates=compact?[36,44,50,56,64]:mode.stops;
+    stops=candidates.filter(n=>span*n/100>=minimum && span*(100-n)/100>=remaining);
+    if(stops.length<2)stops=[44,50,56];
     grip.setAttribute('aria-orientation',stacked?'horizontal':'vertical');
     grip.setAttribute('aria-label',stacked?'调整原文高度':'调整原文宽度');
     grip.title=stacked?'上下拖动分档，双击恢复默认':'左右拖动分档，双击恢复默认';
     grip.setAttribute('aria-valuemin',stops[0]);
     grip.setAttribute('aria-valuemax',stops.at(-1));
     current=null;
-    apply(nearest(mode.preferred),false);
+    // A desktop preference outside the available range should not pin
+    // the mobile divider to a limit on first use.
+    const outside=mode.preferred<stops[0] || mode.preferred>stops.at(-1);
+    apply(nearest(compact && outside?50:mode.preferred),false);
   }
   function follow(e){
     const value=drag.start+100*(coordinate(e)-drag.origin)/span;
@@ -171,13 +181,13 @@ function mountDivider(){
   grip.addEventListener('pointercancel',cancel);
   grip.addEventListener('lostpointercapture',cancel);
   view.listen(window,'blur',cancel);
-  grip.addEventListener('dblclick',()=>save(mode.initial));
+  grip.addEventListener('dblclick',()=>save(compact?50:mode.initial));
   grip.addEventListener('keydown',e=>{
     if(!mode || drag)return;
     const i=stops.indexOf(current);
     const prev=stops[Math.max(0,i-1)],next=stops[Math.min(stops.length-1,i+1)];
     const keys=mode===rows?{ArrowUp:prev,ArrowDown:next}:{ArrowLeft:prev,ArrowRight:next};
-    const value={...keys,Home:stops[0],End:stops.at(-1),Enter:mode.initial}[e.key];
+    const value={...keys,Home:stops[0],End:stops.at(-1),Enter:compact?50:mode.initial}[e.key];
     if(!Number.isFinite(value))return;
     e.preventDefault();
     save(value);
@@ -230,10 +240,10 @@ function mixLight() {
   lightKey = '';
   refreshLight();
 }
-document.addEventListener('click', mixLight, true);
-document.addEventListener('wheel', mixLight, { capture: true, passive: true });
-document.addEventListener('touchmove', mixLight, { capture: true, passive: true });
-document.addEventListener('keydown', mixLight, true);
+view.listen(document,'click', mixLight, true);
+view.listen(document,'wheel', mixLight, { capture: true, passive: true });
+view.listen(document,'touchmove', mixLight, { capture: true, passive: true });
+view.listen(document,'keydown', mixLight, true);
 view.listen(window,'pagehide', mixLight);
 function setFocus(kind, key) {
   if (kind && following) setFollowing(false);
@@ -860,7 +870,10 @@ function paintBands() {
   const animate = layer.dataset.sig !== sig;
   layer.dataset.sig = sig;
   // 只占字高的下半截；同一短语内相邻词按中线拼接，拼缝处直角，所以整条是一条连续的色带
+  const words=new Set();
+  for(const word of state.words.values())for(const gi of word.gis||[])words.add(gi);
   const put = (gis, keepStart, keepEnd) => {
+    const independent=keepStart && keepEnd && !gis.some(gi=>words.has(gi));
     for (const run of markRuns(gis)) {
       for (const s of markSlices(run)) {
         const d = document.createElement('div');
@@ -872,7 +885,9 @@ function paintBands() {
         d.style.height = (s.height * (1 - HL_MID)).toFixed(2) + 'px';
         const bl = s.first && keepStart ? HL_R : 0;
         const br = s.last && keepEnd ? HL_R : 0;
-        d.style.borderRadius = '0 0 ' + br + 'px ' + bl + 'px';
+        d.style.borderRadius = independent
+          ? [bl,br,br,bl].map(r=>r?'999px':'0').join(' ')
+          : '0 0 ' + br + 'px ' + bl + 'px';
         layer.appendChild(d);
       }
     }
@@ -1132,7 +1147,8 @@ function paintMarks() {
       const a = s.first ? HL_R : 0;
       const b = s.last ? HL_R : 0;
       // 与短语重叠时只画上半，底边是和短语接上的拼缝，不收圆角
-      d.style.borderRadius = half
+      d.style.borderRadius = !half && s.first && s.last && !covered.has(s.gi+1) && !covered.has(s.gi-1)
+        ? '999px' : half
         ? a + 'px ' + b + 'px 0 0'
         : [a,b,covered.has(s.gi+1)?HL_R:b,covered.has(s.gi-1)?HL_R:a].map(r=>r+'px').join(' ');
     }
@@ -1141,7 +1157,8 @@ function paintMarks() {
 }
 
 function paint() {
-  if(!view.active){view.repaint=true;return}
+  if(!view.active || !docEl.clientWidth){view.repaint=true;return}
+  if(view.entry && !geometry){view.reflow();return}
   measureLines();
   paintSentence();
   paintBands();
@@ -1149,36 +1166,46 @@ function paint() {
 }
 
 // 窗口缩放 / 字体就绪后字形位置会变，高亮切片与色条都要跟着重画
+let paintFrame=0,reflowTimer=0,observedSize;
 function repaintMarks(){
-  if(!view.active){view.repaint=true;return}
+  if(!view.active || !docEl.clientWidth || view.entry){view.repaint=true;return}
   geometry=null;
   paint();
+  view.repaint=false;
   docEl.parentElement.classList.remove('reflowing');
 }
-let paintFrame=0,reflowTimer=0;
 function scheduleRepaint(){
+  if(!view.active || view.signal.aborted){view.repaint=true;return}
   if(paintFrame)return;
   paintFrame=requestAnimationFrame(()=>{paintFrame=0;repaintMarks()});
 }
 function layoutChanged(){
+  view.repaint=true;
   geometry=null;
-  if(tokenSpans.size<500){scheduleRepaint();return}
-  // 连续调整时不让旧坐标覆盖换行后的文字。
-  clearTimeout(reflowTimer);
+  if(!view.active)return;
   docEl.parentElement.classList.add('reflowing');
+  clearTimeout(reflowTimer);
+  if(view.entry)return;
+  if(tokenSpans.size<500){scheduleRepaint();return}
   reflowTimer=setTimeout(()=>{reflowTimer=0;scheduleRepaint()},72);
 }
-document.fonts?.addEventListener('loadingdone',scheduleRepaint);
-// An attachment after resize must not debounce the geometry just restored.
-let observedSize;
+view.reflow=layoutChanged;
+view.settled=()=>{if(view.repaint)scheduleRepaint()};
+document.fonts?.addEventListener('loadingdone',layoutChanged,{signal:view.signal});
+for(const event of ['resize','orientationchange','pageshow'])view.listen(window,event,layoutChanged);
+if(window.visualViewport)view.listen(visualViewport,'resize',layoutChanged);
 if(typeof ResizeObserver!=='undefined'){
-  new ResizeObserver(([entry])=>{
-    if(!view.active)return;
+  const sizes=new ResizeObserver(([entry])=>{
+    if(!view.active || !entry.contentRect.width)return;
     const r=entry.contentRect;
-    if(observedSize && (r.width!==observedSize.width||r.height!==observedSize.height))layoutChanged();
+    if(!observedSize || r.width!==observedSize.width || r.height!==observedSize.height)layoutChanged();
     observedSize=r;
-  }).observe(docEl);
-}else addEventListener('resize',layoutChanged);
+  });
+  sizes.observe(docEl);
+  view.signal.addEventListener('abort',()=>{
+    sizes.disconnect();cancelAnimationFrame(paintFrame);clearTimeout(reflowTimer);
+  },{once:true});
+}
 
 // 保留相对字号，换窗口尺寸后继续沿用原来的响应式基准。
 mountReadingSize(()=>{
@@ -1295,14 +1322,35 @@ function stepRows(now){
   }
   if(rowMotion.size)rowFrame=requestAnimationFrame(stepRows);
 }
+// The action strip belongs to a deliberate list tap. A focus from the
+// manuscript can still highlight the row without exposing its controls.
+let openActions=null;
+const touchList=()=>document.documentElement.dataset.input==='touch';
+function placeActions(row,on){
+  if(!row || row.dataset.kind==='s')return;
+  const strip=row.querySelector(':scope > .g > .acts,:scope > .acts');
+  if(!strip)return;
+  const open=on && touchList() && openActions?.kind===row.dataset.kind && openActions.key===row.dataset.key;
+  row.toggleAttribute('data-actions',open);
+  if(open)row.querySelector(':scope > .g').after(strip);
+  else if(strip.parentNode===row)row.querySelector(':scope > .g').append(strip);
+}
+function restoreActions(){
+  const row=railScrollEl.querySelector('li.on[data-kind]');
+  if(!row || !isFocused(row.dataset.kind,row.dataset.key))openActions=null;
+  placeActions(row,true);
+}
+view.listen(document,'folio-input',restoreActions);
 function toggleRow(row,on,animate=true){
-  if(!row || row.classList.contains('on')===on)return;
+  if(!row)return;
+  if(row.classList.contains('on')===on && !(on && touchList() && openActions && !row.hasAttribute('data-actions')))return;
   const moving=rowMotion.get(row);
   const play=animate && !railMini && !quietRows.matches && view.active;
   const height=()=>parseFloat(getComputedStyle(row).height);
   const start=play?height():0;
   if(moving)releaseRow(row);
   row.classList.toggle('on',on);
+  placeActions(row,on);
   if(row.dataset.kind==='s'){
     const sentence=state.sentences.get(row.dataset.key);
     if(sentence){
@@ -1750,6 +1798,7 @@ function renderRail(anchor = railAnchor()) {
     if (el) el.classList.toggle('on', Boolean(el.querySelector('li')));
   }
 
+  restoreActions();
   railScrollEl.style.removeProperty('--word-top');
   if (anchor) {
     const row = [...railScrollEl.querySelectorAll('li[data-kind]')].find(el =>
@@ -2086,6 +2135,7 @@ function clearPreview() {
   previewRow = null;
 }
 function deselectEntry() {
+  openActions=null;
   state.focus = null;
   lightKey = '';
   toggleRow(railScrollEl.querySelector('li[data-kind].on'),false);
@@ -2422,6 +2472,8 @@ async function handleRedo(kind,key){
   finally{w.redoing=false;if(view.active && entryFor(kind,key)===w){renderRail();saveDraftNow()}}
 }
 
+let revealTimer;
+view.signal.addEventListener('abort',()=>clearTimeout(revealTimer),{once:true});
 function onRailClick(e) {
   const version=e.target.closest('[data-step]');
   if(version){stepVersion(version.dataset.kind,version.dataset.key,Number(version.dataset.step));return}
@@ -2442,14 +2494,24 @@ function onRailClick(e) {
     e.stopPropagation();
     const bag = x.dataset.kind === 'w' ? state.words : x.dataset.kind === 'p' ? state.phrases : state.sentences;
     if(x.dataset.kind==='w')AI.forced.delete(x.dataset.key);
+    const victim=x.closest('li[data-kind]');
+    const shift=touchList() && !quietRows.matches && victim ? victim.getBoundingClientRect().height:0;
+    const siblings=new Map();
+    for(let n=shift && victim.nextElementSibling;n && siblings.size<24;n=n.nextElementSibling)
+      siblings.set(n.dataset.key,n.getBoundingClientRect().top);
     bag.delete(x.dataset.key);
     if(x.dataset.kind==='s'){AI.pendingS.delete(x.dataset.key);AI.pendingT.delete(x.dataset.key)}
     forget(x.dataset.kind, x.dataset.key);
     if (isFocused(x.dataset.kind, x.dataset.key)) state.focus = null;
     paint(); renderRail();
+    if(shift)for(const el of railScrollEl.querySelectorAll('li[data-kind]')){
+      if(el.dataset.kind===x.dataset.kind && siblings.has(el.dataset.key))
+        el.animate([{translate:'0 '+(siblings.get(el.dataset.key)-el.getBoundingClientRect().top)+'px'},{translate:'0 0'}],{duration:300,easing:'cubic-bezier(.2,.8,.25,1)'});
+    }
     queueDraftSave();
     return;
   }
+  if(e.target.closest('.acts'))return;
   const rw = e.target.closest('.rw');
   if (rw) {
     e.stopPropagation();
@@ -2461,8 +2523,24 @@ function onRailClick(e) {
   if (li) {
     const same = isFocused(li.dataset.kind, li.dataset.key) || previewRow === li;
     if (following) setFollowing(false);
-    if (same && !railMini) deselectEntry();
-    else focusEntry(li.dataset.kind, li.dataset.key, li);
+    const mobile=touchList() && li.dataset.kind!=='s';
+    if (same && !railMini && (!mobile || li.hasAttribute('data-actions'))) deselectEntry();
+    else {
+      openActions=mobile?{kind:li.dataset.kind,key:li.dataset.key}:null;
+      focusEntry(li.dataset.kind, li.dataset.key, li);
+      if(mobile){
+        const top=railScrollEl.scrollTop;
+        clearTimeout(revealTimer);
+        revealTimer=setTimeout(()=>{
+          if(!view.active || !li.isConnected || !li.hasAttribute('data-actions') || Math.abs(railScrollEl.scrollTop-top)>1)return;
+          const rect=li.getBoundingClientRect(), box=railScrollEl.getBoundingClientRect();
+          const bottom=document.documentElement.dataset.tools==='bottom'
+            ? Math.min(box.bottom,document.getElementById('pagenav').getBoundingClientRect().top-6):box.bottom;
+          const dy=Math.min(rect.bottom-bottom,rect.top-box.top-railHead());
+          if(dy>1)railScrollEl.scrollBy({top:dy,behavior:quietRows.matches?'instant':'smooth'});
+        },quietRows.matches?0:380);
+      }
+    }
     queueDraftSave();
   }
 }
@@ -3056,7 +3134,22 @@ const historyDrawer = view.drawer = mountHistoryDrawer({
 // 浏览器后退可能直接恢复缓存的页面，不能用旧编号覆盖刚保存的草稿。
 view.leave = () => {
   stopDivider();
+  clearTimeout(revealTimer);
   stopRows();
+  // Save a text anchor as well as pixels. The same scrollTop can point to
+  // a different paragraph after a rotation while this view is parked.
+  view.readAnchor=null;
+  if(scrollEl.scrollTop>0 && tokenSpans.size){
+    const y=scrollEl.getBoundingClientRect().top;
+    let lo=0,hi=tokenSpans.size;
+    while(lo<hi){
+      const mid=(lo+hi)>>1;
+      if(spanOf(mid)?.getBoundingClientRect().bottom<=y)lo=mid+1;
+      else hi=mid;
+    }
+    const node=spanOf(lo);
+    if(node)view.readAnchor={gi:lo,offset:node.getBoundingClientRect().top-y};
+  }
   view.docSize=[docEl.offsetWidth,docEl.offsetHeight,getComputedStyle(docEl).fontSize];
   if(paintFrame || reflowTimer){
     view.repaint=true;
@@ -3070,11 +3163,17 @@ view.leave = () => {
   saveDraftNow();
 };
 view.resume = resized => {
+  restoreActions();
   const [w,h,font]=view.docSize;
-  observedSize=null;
   if(resized || view.repaint || w!==docEl.offsetWidth || h!==docEl.offsetHeight || font!==getComputedStyle(docEl).fontSize){
     view.repaint=false;
     repaintMarks();
+    const anchor=view.readAnchor;
+    const node=anchor && spanOf(anchor.gi);
+    if(node){
+      const delta=node.getBoundingClientRect().top-scrollEl.getBoundingClientRect().top-anchor.offset;
+      view.scroll[view.scrollers.indexOf(scrollEl)]=scrollEl.scrollTop+delta;
+    }
   }
 
   renderAi();

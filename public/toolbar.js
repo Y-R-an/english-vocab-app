@@ -52,6 +52,7 @@ export function popover(button,panel,open,close){
   active={button,panel,close};
   panel.dataset.shown='';
   place();
+  document.dispatchEvent(new CustomEvent('folio-menu',{detail:button}));
   observer.observe(panel);
   observer.observe(bar);
 }
@@ -81,9 +82,9 @@ function align(mode){
   function move(el,x,y){
     // Absolute decorations already carry their destination in transform.
     // Scale that translation around the bar centre exactly once.
-    centre(el,b.left-strip.scrollLeft,b.top);
+    centre(el,b.left-strip.scrollLeft,b.top-strip.scrollTop);
     el.style.transitionDuration=lastMode===mode?'':'0s';
-    el.style.transform='translate3d('+(x-b.left+strip.scrollLeft)+'px,'+(y-b.top)+'px,0) translate(-50%,-50%)';
+    el.style.transform='translate3d('+(x-b.left+strip.scrollLeft)+'px,'+(y-b.top+strip.scrollTop)+'px,0) translate(-50%,-50%)';
   }
   move(cursor,selected.left+selected.width/2,selected.top+selected.height/2);
   dividers.forEach((line,i)=>{
@@ -127,15 +128,14 @@ function layout(){
   const style=getComputedStyle(bar);
   const unit=name=>pixels(style,name);
   const side=innerWidth>innerHeight;
-  const available=innerHeight-unit('--safe-t')-unit('--safe-b')-16;
-  const spacing=unit('--tool-gap'), pad=unit('--tool-pad'), divider=unit('--group-gap');
-  // Fit the widest toolbar in the safe height. Include every inter-slot
-  // gap and both separators so switching pages never resizes the icons.
-  const slots=counts[0]+counts[1]+Math.max(4,counts[2]);
-  const reserved=2*pad+2*divider+(slots-3)*spacing;
-  const size=side?Math.min(44,Math.max(22,Math.floor((available-reserved)/slots))):44;
-  bar.style.setProperty('--tool-size',size+'px');
   const compact=side && innerHeight<=510;
+  const symmetric=compact && innerHeight>=375;
+  const safe=unit('--safe-t')+unit('--safe-b');
+  const available=innerHeight-(symmetric?2*Math.max(unit('--safe-t'),unit('--safe-b')):safe)-16;
+  const spacing=unit('--tool-gap'), pad=unit('--tool-pad'), divider=unit('--group-gap');
+  // Preserve tap targets. Scroll the buttons inside the stationary capsule.
+  const size=44;
+  bar.style.setProperty('--tool-size',size+'px');
   const shift=compact ? (size+2*pad+unit('--paper-gap'))/2 : 30;
   root.style.setProperty('--open-shift',shift+'px');
   const span=n=>n?size*n+spacing*(n-1):0;
@@ -144,15 +144,29 @@ function layout(){
   const row=global+nav+actions+2*pad+divider*(lengths.filter(Boolean).length-1);
   const width=innerWidth-2*unit('--tool-edge')-unit('--safe-l')-unit('--safe-r');
   const mode=side?'side':'bottom';
-  const length=side?row:Math.min(width,row);
+  // Keep the initial and final slots whole at the rounded ends.
+  let length=row;
+  const limit=side?available:width;
+  if(row>limit){
+    let used=2*pad;
+    for(const count of counts){
+      for(let i=0;i<count;i++){
+        const next=used+size+(i?spacing:used>2*pad?divider:0);
+        if(next>limit)break;
+        used=next;
+      }
+    }
+    length=used>2*pad?used:limit;
+  }
   const oldLength=parseFloat(bar.style.getPropertyValue('--bar-length'));
   const changed=lastMode!==mode;
-  const moving=!changed && (side || row<=width) && oldLength!==length && !reduced.matches;
+  const moving=!changed && row<=limit && oldLength!==length && !reduced.matches;
   const delta=moving?(bar.getBoundingClientRect()[side?'height':'width']-length)/2:0;
   if(changed || moving)meterMotion?.cancel();
   if(changed){
     bar.style.transition='none';
     root.dataset.tools=mode;
+    strip.scrollTop=strip.scrollLeft=0;
   }
   bar.style.setProperty('--bar-length',length+'px');
   root.style.setProperty('--bar-height',(size+2*pad)+'px');
@@ -253,7 +267,7 @@ function mountAutoHide(nav){
   function collapse(){
     clearTimeout(timer);
     if(!target || active || document.querySelector('#folio-guide[open]'))return;
-    if(lastMode==='bottom')align(lastMode);
+    align(lastMode);
     root.setAttribute('data-tools-idle','');
     spring(0);
   }
@@ -360,7 +374,23 @@ export function mountToolbar(nav,dock){
   strip.className='tool-strip';
   strip.append(...nav.childNodes);
   nav.append(strip);
-  strip.addEventListener('scroll',()=>{if(active)place()},{passive:true});
+  let thumbFrame=0;
+  strip.addEventListener('scroll',()=>{
+    if(thumbFrame)return;
+    thumbFrame=requestAnimationFrame(()=>{
+      thumbFrame=0;
+      const side=lastMode==='side';
+      const size=side?strip.clientHeight:strip.clientWidth;
+      const total=side?strip.scrollHeight:strip.scrollWidth;
+      const offset=side?strip.scrollTop:strip.scrollLeft;
+      const track=size-48;
+      const thumb=total>size?Math.max(14,track*size/total):0;
+      const fraction=Math.min(1,Math.max(0,offset/Math.max(1,total-size)));
+      nav.style.setProperty('--track-size',thumb+'px');
+      nav.style.setProperty('--track-at',(24+(track-thumb)*fraction)+'px');
+      if(active)place();
+    });
+  },{passive:true});
   mountAutoHide(nav);
   layout();
 

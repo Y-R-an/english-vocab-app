@@ -1,3 +1,4 @@
+import {mountContacts} from './contact.js';
 import {springCurve} from './spring.js';
 import {mountGuide} from './guide.js';
 import {examReady,approved,reflectApproval} from './approval.js';
@@ -334,6 +335,7 @@ function enterPage(from){
     back?.remove();
     for(const animation of animations)animation.cancel();
     view.refreshMask?.();
+    if(view.active)view.settled?.();
   }
   view.entry={cancel};
   window.addEventListener('resize',cancel,{once:true});
@@ -403,6 +405,7 @@ templates.set(first,source);
 show(createView(first,source,true),source,true);
 mountLight();
 const nav=document.getElementById('pagenav');
+mountContacts();
 mountToolbar(nav,dock);
 mountGuide();
 nav.addEventListener('click',e=>{
