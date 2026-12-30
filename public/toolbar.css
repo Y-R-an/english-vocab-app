@@ -264,16 +264,17 @@ body > :is(.dock,.act-dock) {display:none}
     background:color-mix(in srgb,var(--tool-ink) 7%,transparent)!important;box-shadow:none!important;
   }
   html[data-tools] #pagenav [data-tool][aria-current=page] {box-shadow:none!important}
-  .flow-select #rail .rail-bar {position:absolute;inset:0 0 auto auto;padding:0;z-index:8}
+  .flow-select #rail .rail-bar {position:absolute;inset:0 0 auto 0;padding:0 0 0 10px;z-index:8;pointer-events:none}
+  .flow-select #rail .rail-bar > :not(.rail-title) {pointer-events:auto}
+  .flow-select #rail .rail-bar .rail-title {min-width:0;font-size:clamp(19px,1.9vw,28px);white-space:nowrap}
   .flow-select #rail .rail-sec>.rail-title {
-    display:flex;position:sticky;top:0;z-index:3;margin:0;padding:0 96px 0 10px;
+    display:flex;position:static;margin:0;padding:0 0 0 10px;
     background:transparent;font-size:clamp(19px,1.9vw,28px);
   }
   .flow-select #rail .rail-sec {margin-bottom:0;animation:none}
   .flow-select #rail li[data-kind] {border:none;box-shadow:none;border-radius:12px;background:transparent;transition:background-color .16s,box-shadow .16s}
   .flow-select #rail li[data-kind]:hover {background:color-mix(in srgb,var(--ink) 5%,transparent);box-shadow:none}
   .flow-select #rail li[data-kind].on {background:color-mix(in srgb,var(--shine-on) 30%,transparent);box-shadow:inset 0 1px 4px #24242416}
-  .flow-select #rail .rail-sec>.list {clip-path:var(--title-clip,none)}
 }
 
 /* The guide shares the workspace and never enters the printed sheet. */
@@ -345,7 +346,7 @@ html[data-theme=dark] #folio-guide {--gd-ink:#faf7ee;--gd-soft:#c5bfb4;--gd-tint
     mask-image:var(--edge-gradient);
   }
   body.flow-select #rail-scroll {
-    --edge-gradient:linear-gradient(black var(--rail-head),transparent var(--rail-head),black calc(var(--rail-head) + var(--fade-top)),black calc(100% - var(--fade-bottom)),transparent);
+    --edge-gradient:linear-gradient(transparent var(--rail-head),black calc(var(--rail-head) + var(--fade-top)),black calc(100% - var(--fade-bottom)),transparent);
   }
   html[data-tools] body:not(.print-a4) :is(.preview-surface,.scroll) {
     width:var(--frame-width); height:var(--frame-height); margin:var(--frame-top) auto 0;

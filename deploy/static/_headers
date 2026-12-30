@@ -21,3 +21,21 @@
 
 /public/*.js
   Cache-Control: no-cache
+
+/
+  Cache-Control: no-store
+
+/index.html
+  Cache-Control: no-store
+
+/public/home
+  Cache-Control: no-store
+
+/public/home.html
+  Cache-Control: no-store
+
+/public/select
+  Cache-Control: no-store
+
+/public/select.html
+  Cache-Control: no-store

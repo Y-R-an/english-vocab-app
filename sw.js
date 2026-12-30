@@ -1,5 +1,5 @@
 // Folio 的 PWA service worker：外壳立即装好；词库在后台补，API 永不走缓存。
-const CACHE = 'evs-pwa-v116';
+const CACHE = 'evs-pwa-v117';
 const SHELL = [
   '/public/spring.js','/public/guide.js','/public/vocabulary.js','/public/approval.js','/public/workspace.js','/public/toolbar.js','/public/toolbar.css',
   '/public/ambient.js','/public/light-field.js','/public/ledger.js','/public/custom.js','/public/reading.js',
@@ -51,7 +51,9 @@ async function warmData() {
 self.addEventListener('install', (event) => {
   event.waitUntil((async () => {
     const cache = await caches.open(CACHE);
-    await cache.addAll(SHELL);
+    // Revalidate the app shell even if an older HTTP cache still holds
+    // the former meta-refresh landing page.
+    await cache.addAll(SHELL.map(path=>new Request(path,{cache:'reload'})));
     await self.skipWaiting();
   })());
 });
@@ -91,9 +93,10 @@ async function staleWhileRevalidate(request) {
 function networkFirst(request, event) {
   let timer;
   const cache = caches.open(CACHE);
-  const cached = () => cache.then(c => c.match(request, {ignoreSearch:true})).catch(() => null);
+  const entry=request.mode==='navigate' && ['/', '/index.html', '/public/home', '/public/home.html', '/public/select', '/public/select.html'].includes(new URL(request.url).pathname);
+  const cached = () => cache.then(c => c.match(entry?'/public/select.html':request, {ignoreSearch:true})).catch(() => null);
   let update;
-  const network = fetch(request).then(async res => {
+  const network = fetch(request,entry?{cache:'reload'}:undefined).then(async res => {
     if (res.ok) {
       // 等到文件内容实际可读，避免只收到响应头时就结束计时。
       const copy = res.clone();

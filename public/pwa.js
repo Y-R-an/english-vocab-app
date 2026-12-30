@@ -27,7 +27,7 @@ function hideInstall() {
 
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || localhost())) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register(SW).then(() => {
+    navigator.serviceWorker.register(SW, {updateViaCache:'none'}).then(() => {
       navigator.serviceWorker.ready.then((reg) => {
         if (reg.active) reg.active.postMessage({ type: 'warm-data' });
       }).catch(() => {});

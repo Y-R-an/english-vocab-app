@@ -250,26 +250,40 @@ function firstGi(e) {
   return Number.isFinite(g) ? g : Number.MAX_SAFE_INTEGER;
 }
 
-// 标题带占的高度：CSS 变量 --rail-head，JS 量出来才是真的
-// Native section headers follow their own scroll container.
-function railHead(){return railScrollEl.querySelector('.rail-sec.on h2')?.offsetHeight||0}
-// Clip only the scrolled part of each list. Sticky titles expose the paper underneath.
+// A single visible title shares the control row outside the scrolling mask.
+// Keep the in-flow headings for section spacing and screen readers.
+const railBar=railEl.querySelector('.rail-bar');
+const pinnedTitle=document.createElement('span');
+pinnedTitle.className='rail-title';
+pinnedTitle.setAttribute('aria-hidden','true');
+railBar.prepend(pinnedTitle);
 const sections=[...railScrollEl.querySelectorAll('.rail-sec')];
-function clipTitles(){
+function railHead(){return railBar.offsetHeight}
+function syncRailTitle(){
   if(!view.active)return;
-  const clips=sections.map(section=>{
-    if(!section.classList.contains('on'))return '';
-    const title=section.firstElementChild, list=title.nextElementSibling;
-    const overlap=title.getBoundingClientRect().bottom-list.getBoundingClientRect().top;
-    return overlap>0?'inset('+Math.ceil(overlap)+'px 0 0)':'';
+  const top=railScrollEl.getBoundingClientRect().top;
+  const height=railHead();
+  const titles=sections.filter(s=>s.classList.contains('on')).map(s=>s.firstElementChild);
+  const offsets=titles.map(title=>title.getBoundingClientRect().top-top);
+  let active=0;
+  offsets.forEach((y,i)=>{if(y<=height)active=i});
+  titles.forEach((title,i)=>{
+    // Fade the incoming label before its glyphs reach the masked strip.
+    const alpha=i<=active?0:Math.min(1,Math.max(0,(offsets[i]-height)/16));
+    if(title.style.opacity!==String(alpha))title.style.opacity=alpha;
   });
-  sections.forEach((section,i)=>{
-    if(section.style.getPropertyValue('--title-clip')!==clips[i])section.style.setProperty('--title-clip',clips[i]);
-  });
+  const label=titles[active]?.textContent||'';
+  if(pinnedTitle.textContent===label)return;
+  pinnedTitle.textContent=label;
+  if(label && !matchMedia('(prefers-reduced-motion: reduce)').matches){
+    pinnedTitle.getAnimations().forEach(animation=>animation.cancel());
+    pinnedTitle.animate([{opacity:.55},{opacity:1}],{duration:145,easing:'ease-out'});
+  }
 }
-view.listen(railScrollEl,'scroll',clipTitles,{passive:true});
-const titleObserver=new ResizeObserver(clipTitles);
-for(const section of sections)titleObserver.observe(section);
+view.listen(railScrollEl,'scroll',syncRailTitle,{passive:true});
+view.listen(window,'folio-view',syncRailTitle);
+const titleObserver=new ResizeObserver(syncRailTitle);
+for(const section of [...sections,railBar])titleObserver.observe(section);
 view.signal.addEventListener('abort',()=>titleObserver.disconnect(),{once:true});
 // 把右栏滚到某一条，留出标题带的高度，别让卡片贴着上沿
 function railTo(kind, key, behavior = 'smooth') {
@@ -1749,6 +1763,7 @@ function renderRail(anchor = railAnchor()) {
       railScrollEl.scrollTo({ top, behavior: 'instant' });
     }
   }
+  syncRailTitle();
   if(view.active && !leaving){review?.schedule();clearTimeout(aiTimer);aiTimer=setTimeout(queueAi,0)}
 }
 
