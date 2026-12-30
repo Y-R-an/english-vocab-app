@@ -121,7 +121,7 @@ try{
     assert.ok(await run(`(()=>{
       const bar=document.querySelector('#edit-bar'), paper=document.querySelector('#paper').getBoundingClientRect();
       const rect=bar.getBoundingClientRect(), vertical=innerWidth>innerHeight;
-      return !bar.closest('[inert]') && getComputedStyle(bar).boxShadow==='none'
+      return !bar.closest('[inert]') && (vertical ? getComputedStyle(bar).boxShadow==='none' : getComputedStyle(bar).borderRadius==='999px')
         && (vertical ? rect.left>paper.right && rect.width<=76 && paper.width>innerWidth*.6 : rect.top>paper.bottom && paper.height>innerHeight*.6)
         && (innerWidth===320 ? bar.scrollWidth>bar.clientWidth :
           bar.scrollWidth<=bar.clientWidth+1 && bar.scrollHeight<=bar.clientHeight+1);
@@ -133,6 +133,7 @@ try{
     document.execCommand('insertText',false,'Folio editor test. '.repeat(140))`);
   for(const [w,h,visible,offset] of [[393,852,480,0],[393,852,440,35],[852,393,172,0]]){
     await resize(w,h);
+    const fixedTop=await run("document.getElementById('pagenav').getBoundingClientRect().top");
     await run(`Object.defineProperties(visualViewport,{
       height:{configurable:true,value:${visible}},offsetTop:{configurable:true,value:${offset}}
     });visualViewport.dispatchEvent(new Event('resize'))`);
@@ -143,9 +144,11 @@ try{
       const tools=document.getElementById('edit-bar').getBoundingClientRect();
       const caret=getSelection().getRangeAt(0).getBoundingClientRect();
       return parseFloat(getComputedStyle(src).fontSize)>=16 &&
-        bar.bottom<=visualViewport.offsetTop+visualViewport.height &&
+        Math.abs(bar.top-${fixedTop})<1 && document.getElementById('pagenav').inert &&
+        document.documentElement.hasAttribute('data-tools-idle') &&
+        tools.bottom<=visualViewport.offsetTop+visualViewport.height &&
         caret.bottom<=box.bottom && caret.top>=box.top &&
-        (innerWidth>innerHeight ? tools.bottom<=box.bottom : tools.bottom<=bar.top);
+        (innerWidth>innerHeight ? tools.bottom<=box.bottom : visualViewport.offsetTop+visualViewport.height-tools.bottom<22);
     })()`),'keyboard and caret placement at '+w);
   }
   await run(`delete visualViewport.height;delete visualViewport.offsetTop;
@@ -153,7 +156,11 @@ try{
     document.getElementById('stage').style.removeProperty('--reading-scale')`);
   await sleep(100);
   assert.ok(await run("!document.querySelector('#stage[data-keyboard]')"));
+  await run("document.getElementById('toolbar-handle').click()");
+  assert.ok(await run("document.documentElement.hasAttribute('data-tools-idle') && document.getElementById('toolbar-handle').disabled"));
   await run("document.getElementById('edit-cancel').click()");
+  await sleep(3100);
+  assert.ok(await run("!document.documentElement.hasAttribute('data-tools-idle') && !document.getElementById('pagenav').inert"));
   assert.ok(await run("document.querySelector('#edit-bar').hidden && !document.querySelector('#rail-scroll').inert"));
   console.log('Mobile touch, controls, divider, rotation and restore passed');
   ws.close();

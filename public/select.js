@@ -2951,6 +2951,7 @@ function setEditorTools(active){
   editBar.hidden=!active;
   railBar.inert=railScrollEl.inert=active;
   $('stage').toggleAttribute('data-editing',active);
+  if(view.active)window.dispatchEvent(new Event('folio-editor'));
   if(active)editBar.scrollLeft=editBar.scrollTop=0;
   fitEditor();
 }
@@ -2980,16 +2981,12 @@ function fitEditor(){
   if(keyboard){
     stage.style.setProperty('--editor-height',viewport.height+'px');
     stage.style.setProperty('--editor-top',viewport.offsetTop+'px');
-    document.documentElement.style.setProperty('--keyboard-top',viewport.offsetTop+'px');
-    document.documentElement.style.setProperty('--keyboard-inset',Math.max(0,innerHeight-viewport.height-viewport.offsetTop)+'px');
     stage.toggleAttribute('data-keyboard',true);
     queueCaret();
   }else if(stage.hasAttribute('data-keyboard')){
     stage.removeAttribute('data-keyboard');
     stage.style.removeProperty('--editor-height');
     stage.style.removeProperty('--editor-top');
-    document.documentElement.style.removeProperty('--keyboard-top');
-    document.documentElement.style.removeProperty('--keyboard-inset');
   }
 }
 function queueEditorFit(){

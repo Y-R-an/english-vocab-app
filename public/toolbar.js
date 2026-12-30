@@ -264,9 +264,10 @@ function mountAutoHide(nav){
     handle.setAttribute('aria-label',root.dataset.tools==='side'?'展开左侧工具栏':'展开底部工具栏');
     paint();
   };
+  let editing=false;
   function collapse(){
     clearTimeout(timer);
-    if(!target || active || document.querySelector('#folio-guide[open]'))return;
+    if(!target || (!editing && (active || document.querySelector('#folio-guide[open]'))))return;
     align(lastMode);
     root.setAttribute('data-tools-idle','');
     spring(0);
@@ -278,6 +279,7 @@ function mountAutoHide(nav){
     timer=setTimeout(collapse,idle);
   }
   function wake(){
+    if(editing)return;
     if(!target){
       root.removeAttribute('data-tools-idle');
       spring(1);
@@ -343,7 +345,22 @@ function mountAutoHide(nav){
   const observe=new MutationObserver(arm);
   observe.observe(nav,{subtree:true,attributes:true,attributeFilter:['data-shown','aria-expanded']});
   document.addEventListener('close',e=>{if(e.target.id==='folio-guide')arm()},true);
-  window.addEventListener('folio-view',()=>{refreshMotion();arm()});
+  // The editor owns navigation until its draft is accepted or cancelled.
+  // Keyboard visibility alone must never unlock the handle.
+  function syncEditor(){
+    const next=!!document.querySelector('body.flow-select #stage[data-editing]');
+    if(next===editing)return;
+    editing=next;
+    over=keyboard=swallow=false;
+    gesture=null;
+    if(editing)closeTools();
+    nav.inert=editing;
+    handle.disabled=editing;
+    if(editing)collapse();
+    else wake();
+  }
+  window.addEventListener('folio-editor',syncEditor);
+  window.addEventListener('folio-view',()=>{refreshMotion();syncEditor();arm()});
   // An initial desktop load and a view switch must never summon the rail.
   if(!mobile){
     target=0;

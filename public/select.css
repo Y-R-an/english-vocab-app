@@ -764,7 +764,7 @@ html[data-tools] body.flow-select #stage[data-editing]:not([data-stacked]) {
   --frame-width:calc(var(--columns) - var(--rail-width));
 }
 .flow-select #stage[data-editing][data-stacked] #paper {
-  flex-basis:calc(100% - var(--bar-height,56px) - 96px);
+  flex-basis:calc(100% - 106px);
 }
 .flow-select #stage[data-editing][data-stacked][data-keyboard] #paper {
   flex-basis:calc(100% - 74px);
@@ -809,17 +809,11 @@ html[data-input=mouse] .edit-bar button:hover,.edit-bar button:is([aria-pressed=
   --frame-top:calc(var(--editor-top) + var(--editor-inset));
   --frame-height:calc(var(--editor-height) - var(--editor-inset) - 6px);
 }
-html[data-tools=bottom] #stage[data-keyboard] {
-  --frame-height:calc(var(--editor-height) - var(--editor-inset) - var(--bar-height) - 16px);
-}
-html[data-tools=bottom] body.flow-select:not(.print-a4):has(#stage[data-keyboard]) #pagenav {
-  --bar-inset:calc(var(--keyboard-inset) + 8px);
-  bottom:var(--bar-inset);
-}
-html[data-tools=side] body.flow-select:not(.print-a4):has(#stage[data-keyboard]) #pagenav {
-  top:max(var(--safe-t),calc(var(--keyboard-top) + 6px));
-  bottom:calc(var(--keyboard-inset) + 6px);
-  height:auto;max-height:var(--bar-length);
+/* Only the portrait editing controls follow the keyboard. */
+#stage[data-stacked] .edit-bar {
+  border-radius:999px;
+  background:var(--tool-surface);
+  box-shadow:inset 0 0 0 1px var(--tool-line),0 2px 8px rgb(0 0 0 / .06);
 }
 #stage[data-keyboard] #source-editor {
   --text-start:12px;
