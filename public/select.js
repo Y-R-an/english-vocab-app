@@ -2940,9 +2940,38 @@ async function correctText(text) {
   }
 }
 
-const editor = mountSourceEditor($('src'), $('edit-bar'), view.signal);
+// Keep a single toolbar with its original handlers and the editor selection.
+const editBar=$('edit-bar');
+editBar.hidden=true;
+railEl.append(editBar);
+const editor=mountSourceEditor($('src'),editBar);
 const editPanel = $('source-editor');
 let editMode = '', originalRows, blankRequested = false;
+function setEditorTools(active){
+  editBar.hidden=!active;
+  railBar.inert=railScrollEl.inert=active;
+  railEl.toggleAttribute('data-editing',active);
+  if(active)editBar.scrollLeft=editBar.scrollTop=0;
+  fitEditor();
+}
+function fitEditor(){
+  const viewport=window.visualViewport;
+  const stage=$('stage');
+  // On iOS the keyboard can shrink only the visual viewport. Keep both
+  // the editable text and the rail in that viewport without resizing the app.
+  if(editMode && viewport && viewport.scale===1 && innerHeight-viewport.height>90){
+    stage.style.setProperty('--editor-height',viewport.height+'px');
+    stage.style.setProperty('--editor-top',viewport.offsetTop+'px');
+    stage.setAttribute('data-keyboard','');
+  }else if(stage.hasAttribute('data-keyboard')){
+    stage.removeAttribute('data-keyboard');
+    stage.style.removeProperty('--editor-height');
+    stage.style.removeProperty('--editor-top');
+  }
+}
+if(window.visualViewport)for(const event of ['resize','scroll']){
+  view.listen(visualViewport,event,()=>{if(editMode)fitEditor()},{passive:true});
+}
 function beginEdit(mode, blank) {
   if (following) setFollowing(false);
   resetFix();
@@ -2950,7 +2979,7 @@ function beginEdit(mode, blank) {
   editMode = mode;
   editPanel.hidden = false;
   scrollEl.hidden = true;
-  railEl.inert = true;
+  setEditorTools(true);
   $('level-face').disabled=true;
   editor.write(blank ? '' : state.doc?.text || '', blank ? [] : state.sourceStyles);
   originalRows = editor.read();
@@ -2976,7 +3005,7 @@ function endEdit() {
   editMode='';
   editPanel.hidden=true;
   scrollEl.hidden=false;
-  railEl.inert=false;
+  setEditorTools(false);
   $('level-face').disabled=false;
   scheduleRepaint();
 }

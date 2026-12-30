@@ -114,6 +114,20 @@ try{
   await wait(()=>run("document.body.classList.contains('flow-select')"));
   await sleep(900);
   await checkLayout();
+  await run("document.getElementById('swap').click()");
+  await wait(()=>run("!!document.querySelector('#rail #edit-bar:not([hidden])')"));
+  for(const [w,h] of [[852,393],[393,852],[320,568]]){
+    await resize(w,h);
+    assert.ok(await run(`(()=>{
+      const bar=document.querySelector('#edit-bar'), paper=document.querySelector('#paper').getBoundingClientRect();
+      const rect=bar.getBoundingClientRect(), vertical=innerWidth>innerHeight;
+      return !bar.closest('[inert]') && (vertical ? rect.left>paper.right : rect.top>paper.bottom)
+        && (innerWidth===320 ? bar.scrollWidth>bar.clientWidth :
+          bar.scrollWidth<=bar.clientWidth+1 && bar.scrollHeight<=bar.clientHeight+1);
+    })()`),'editor toolbar placement at '+w);
+  }
+  await run("document.getElementById('edit-cancel').click()");
+  assert.ok(await run("document.querySelector('#edit-bar').hidden && !document.querySelector('#rail-scroll').inert"));
   console.log('Mobile touch, controls, divider, rotation and restore passed');
   ws.close();
 }finally{

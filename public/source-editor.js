@@ -1,11 +1,5 @@
 // Only plain text and a paragraph style per block leave the editor.
-export function mountSourceEditor(root, bar, signal) {
-  // The floating controls can wrap or grow when Undo appears.
-  const size = new ResizeObserver(() => {
-    if (bar.offsetHeight) root.style.setProperty('--bar-height', bar.offsetHeight + 'px');
-  });
-  size.observe(bar);
-  signal.addEventListener('abort', () => size.disconnect(), {once:true});
+export function mountSourceEditor(root, bar) {
   const tags = ['DIV','H1','H2'];
   const selection = () => window.getSelection();
   function current() {

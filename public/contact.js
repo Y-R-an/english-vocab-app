@@ -1,6 +1,6 @@
 // One capture listener for the persistent workspace. Native panning keeps
 // ownership of the pointer; the reading surface has its own range gestures.
-const regions='.tool-strip,#rail-scroll,.tool-pop,.history-list,.hist-set-body,.cost-log,.history,.flow-exam .paper,.preview-surface .stage';
+const regions='.edit-bar,.tool-strip,#rail-scroll,.tool-pop,.history-list,.hist-set-body,.cost-log,.history,.flow-exam .paper,.preview-surface .stage';
 const controls='button,a,[data-tool],[role=button],li[data-kind],.hist-set-row';
 export function mountContacts(){
   const html=document.documentElement;

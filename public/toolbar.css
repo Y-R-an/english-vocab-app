@@ -24,10 +24,29 @@ body > :is(.dock,.act-dock) {display:none}
   html:not([data-tools]) .workspace-start {
     position:fixed;inset:0;display:grid;place-content:center;text-align:center;
     gap:12px;background:var(--base-tone);color:var(--tool-ink);
-    font:italic 30px Georgia,serif;
+    font:normal 30px Georgia,serif;isolation:isolate;overflow:hidden;
   }
-  .workspace-start span {font:14px system-ui,sans-serif}
-  .workspace-start a {color:inherit;margin-left:8px;animation:offer-retry 10s step-end}
+  .workspace-start span {position:relative;font:14px system-ui,sans-serif}
+  .workspace-start a {
+    position:absolute;top:calc(100% + 12px);left:50%;translate:-50% 0;
+    color:inherit;white-space:nowrap;animation:offer-retry 10s step-end;
+  }
+  .workspace-start::before,.workspace-start::after {
+    content:"";pointer-events:none;position:absolute;inset:0;margin:auto;z-index:-1;
+    width:min(78vw,340px);aspect-ratio:1;border-radius:50%;
+    background:radial-gradient(closest-side,#ffcea789,transparent);translate:-12% 4%;
+  }
+  .workspace-start::after {
+    background:radial-gradient(closest-side,#aedaff9c,transparent);translate:14% -5%;
+  }
+  @media (prefers-reduced-motion:no-preference) {
+    .workspace-start::before,.workspace-start::after {animation:loading-glow 2.6s ease-in-out infinite alternate}
+    .workspace-start::after {animation-delay:-1.8s}
+    @keyframes loading-glow {
+      from {transform:translateY(4%) scale(.78);opacity:.4}
+      to {transform:translateY(-4%) scale(1.08);opacity:1}
+    }
+  }
   @keyframes offer-retry {from {visibility:hidden} to {visibility:visible}}
   html[data-tools] body:not(.print-a4) {
     display:flow-root;
@@ -555,7 +574,7 @@ html[data-theme=dark] #folio-guide {--gd-ink:#faf7ee;--gd-soft:#c5bfb4;--gd-tint
     animation:folio-surface-in 390ms var(--spring-panel);
   }
   .reading-size {transform-origin:top right}
-  .edit-bar {transform-origin:top center}
+  .edit-bar {transform-origin:center}
   .settings-frame[open],#history[data-shown] .hist-view:not([hidden]) {
     animation:folio-subview-in 390ms var(--spring-panel);
   }
