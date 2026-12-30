@@ -394,7 +394,8 @@ html[data-theme=dark] #folio-guide {--gd-ink:#faf7ee;--gd-soft:#c5bfb4;--gd-tint
 }
 .preview-surface {display:contents}
 @media screen {
-  /* 清单纸面独立于环境光，正文不渐隐。由工具栏自身遮挡经过其下的内容。 */
+  /* Keep the sheet paper continuous. Mask only the scroll layer at the bar. */
+  body.flow-sheet .preview-surface>.stage {--edge-gradient:linear-gradient(black,black)}
   html[data-tools] body.flow-sheet:not(.print-a4) .preview-surface {
     display:block; position:relative; isolation:isolate;
     background:#fff; transition-property:transform;
@@ -421,12 +422,11 @@ html[data-theme=dark] #folio-guide {--gd-ink:#faf7ee;--gd-soft:#c5bfb4;--gd-tint
   html[data-tools]:not([data-tools=side]) body:is(.flow-select,.flow-exam,.flow-sheet):not(.print-a4) #pagenav {
     --bar-inset:calc(var(--frame-bottom) + 14px);
     --tool-radius:calc(var(--bar-height) / 2);
-    /* Keep the ink behind the floating surface out of the button layer,
-       even where WebKit drops the scroller's composite mask. */
-    --tool-surface:color-mix(in srgb,var(--base-tone) 45%,white);
+    /* Only tint the surface. The scrolling ink has its own cutout. */
+    --tool-surface:rgb(255 255 255 / .68);
     bottom: var(--bar-inset);
   }
-  html[data-tools=bottom][data-theme=dark] body:not(.print-a4) #pagenav {--tool-surface:#282828}
+  html[data-tools=bottom][data-theme=dark] body:not(.print-a4) #pagenav {--tool-surface:rgb(36 36 36 / .76)}
   /* 允许最后一行滚过悬浮栏，纸面和滚动区域延伸到栏后。 */
   html[data-tools] body:not(.print-a4) :is(#scroll,#src,#rail-scroll,.scroll>.paper,.preview-surface>.stage) {
     scroll-padding-bottom:var(--float-clearance);
@@ -484,11 +484,13 @@ html[data-theme=dark] #folio-guide {--gd-ink:#faf7ee;--gd-soft:#c5bfb4;--gd-tint
     content:""; width:4px; height:44px; border-radius:99px;
     background:currentColor; opacity:0; transition:opacity .16s ease;
   }
-  #reading-divider:is(:hover,:focus-visible)::before {opacity:.48}
+  html[data-input=mouse] #reading-divider:hover::before,
+  #reading-divider:focus-visible::before {opacity:.48}
+  #reading-divider[data-hint]::before {opacity:.35}
   #stage.is-resizing #reading-divider::before {opacity:.68}
   #reading-divider:focus-visible {outline:2px solid currentColor; border-radius:12px}
-  #stage[data-stacked] #reading-divider::before {width:44px;height:4px;opacity:.35}
-  @media (pointer:coarse) {#reading-divider::before {opacity:.35}}
+  #stage[data-stacked] #reading-divider::before {width:44px;height:4px}
+  @media (prefers-reduced-motion:reduce) {#reading-divider::before {transition:none}}
   #stage #reading-divider[data-ratio]::after {
     content:attr(data-ratio);position:absolute;right:100%;top:50%;transform:translateY(-50%);
     padding:5px 10px;border-radius:999px;box-shadow:var(--menu-shadow);

@@ -49,6 +49,13 @@ function mountDivider(){
     config.preferred=Number.isFinite(saved)?saved:config.initial;
   }
   let mode,stops,current,span,drag,timer,motion,compact;
+  let hintTimer;
+  function hint(){
+    clearTimeout(hintTimer);
+    if(!view.active || document.documentElement.dataset.input==='mouse')return;
+    grip.setAttribute('data-hint','');
+    hintTimer=setTimeout(()=>grip.removeAttribute('data-hint'),900);
+  }
   const nearest=value=>stops.reduce((a,b)=>Math.abs(value-b)<Math.abs(value-a)?b:a);
   const coordinate=e=>mode===rows?e.clientY:e.clientX;
   function finish(){
@@ -114,6 +121,7 @@ function mountDivider(){
     if(id!=null && grip.hasPointerCapture(id))grip.releasePointerCapture(id);
     stage.classList.remove('is-resizing');
     delete grip.dataset.ratio;
+    if(id!=null)hint();
   }
   function resize(){
     if(!view.active || !stage.clientWidth)return;
@@ -125,6 +133,7 @@ function mountDivider(){
     if(mode===nextMode && span===available)return;
     stop();
     finish();
+    if(mode!==nextMode)hint();
     mode=nextMode;
     stage.toggleAttribute('data-stacked',stacked);
     span=available;
@@ -194,11 +203,11 @@ function mountDivider(){
   });
   const observer=new ResizeObserver(resize);
   observer.observe(stage);
-  view.signal.addEventListener('abort',()=>{observer.disconnect();stop();finish()},{once:true});
+  view.signal.addEventListener('abort',()=>{observer.disconnect();stop();finish();clearTimeout(hintTimer)},{once:true});
   view.listen(window,'folio-view',resize);
   view.listen(reduced,'change',finish);
   resize();
-  return ()=>{cancel();finish()};
+  return ()=>{cancel();finish();clearTimeout(hintTimer);grip.removeAttribute('data-hint')};
 }
 const stopDivider=mountDivider();
 
@@ -862,13 +871,9 @@ const HL_R = 7;     // 圆角
 function paintBands() {
   const layer = document.getElementById('bands');
   if (!layer) return;
-  layer.textContent = '';
-  if (!state.phrases.size) return;
-
-  // 入场动画只在「短语集合变了」的时候放一次；重排/缩放引起的重画不该让色条重新长一遍
-  const sig = [...state.phrases.keys()].join('|');
-  const animate = layer.dataset.sig !== sig;
-  layer.dataset.sig = sig;
+  // Keep existing phrase nodes and their animation timelines through reflows.
+  const old=new Map([...layer.children].map(el=>[el.dataset.part,el]));
+  let key,index;
   // 只占字高的下半截；同一短语内相邻词按中线拼接，拼缝处直角，所以整条是一条连续的色带
   const words=new Set();
   for(const word of state.words.values())for(const gi of word.gis||[])words.add(gi);
@@ -876,9 +881,15 @@ function paintBands() {
     const independent=keepStart && keepEnd && !gis.some(gi=>words.has(gi));
     for (const run of markRuns(gis)) {
       for (const s of markSlices(run)) {
-        const d = document.createElement('div');
-        d.className = 'band';
-        if (!animate) d.style.animation = 'none';
+        const id=key+':'+index++;
+        let d=old.get(id);
+        if(d)old.delete(id);
+        else{
+          d=document.createElement('div');
+          d.className='band';
+          d.dataset.part=id;
+          layer.appendChild(d);
+        }
         d.style.left = (s.left).toFixed(2) + 'px';
         d.style.width = (s.right - s.left).toFixed(2) + 'px';
         d.style.top = (s.top + s.height * HL_MID).toFixed(2) + 'px';
@@ -888,11 +899,12 @@ function paintBands() {
         d.style.borderRadius = independent
           ? [bl,br,br,bl].map(r=>r?'999px':'0').join(' ')
           : '0 0 ' + br + 'px ' + bl + 'px';
-        layer.appendChild(d);
       }
     }
   };
-  for (const p of state.phrases.values()) {
+  for (const [phraseId,p] of state.phrases) {
+    key=phraseId;
+    index=0;
     if (p.segments) {
       p.segments.forEach((part, i) => put(part, i === 0, i === p.segments.length - 1));
       continue;
@@ -904,6 +916,7 @@ function paintBands() {
     put(gis.slice(0, head), true, false);
     put(gis.slice(gis.length - tail), false, true);
   }
+  for(const el of old.values())el.remove();
 }
 
 // ---- 高亮切片：单词/整句的底色画在 #hl 覆盖层上 ----
@@ -1093,22 +1106,24 @@ function sentD(pts) {
 function paintSentence() {
   const layer = document.getElementById('sent');
   if (!layer) return;
-  layer.textContent = '';
-  if (!state.sentences.size) return;
-  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  if (!state.sentences.size){layer.firstElementChild?.remove();return}
+  let index=0;
+  const svg = layer.firstElementChild || document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('class', 'sent-svg');
   svg.setAttribute('width', String(docEl.offsetWidth));
   svg.setAttribute('height', String(docEl.offsetHeight));
   for (const s of state.sentences.values()) {
     const rows = sentRows(s.gis);
     if (!rows.length) continue;
-    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    const path = svg.children[index++] || document.createElementNS('http://www.w3.org/2000/svg', 'path');
     const pts = sentPoints(rows);
     if (window.__FOLIO_DEBUG) window.__sentDump = { rows, pts };
-    path.setAttribute('d', sentD(pts));
-    svg.appendChild(path);
+    const shape=sentD(pts);
+    if(path.getAttribute('d')!==shape)path.setAttribute('d',shape);
+    if(!path.parentNode)svg.appendChild(path);
   }
-  layer.appendChild(svg);
+  while(svg.childElementCount>index)svg.lastElementChild.remove();
+  if(!svg.parentNode)layer.appendChild(svg);
 }
 
 // 被短语色条盖住的 token：这些词同时被选成单词时，单词色只占上半截，下半截让给短语色
@@ -1166,13 +1181,12 @@ function paint() {
 }
 
 // 窗口缩放 / 字体就绪后字形位置会变，高亮切片与色条都要跟着重画
-let paintFrame=0,reflowTimer=0,observedSize;
+let paintFrame=0,observedSize;
 function repaintMarks(){
   if(!view.active || !docEl.clientWidth || view.entry){view.repaint=true;return}
   geometry=null;
   paint();
   view.repaint=false;
-  docEl.parentElement.classList.remove('reflowing');
 }
 function scheduleRepaint(){
   if(!view.active || view.signal.aborted){view.repaint=true;return}
@@ -1182,28 +1196,34 @@ function scheduleRepaint(){
 function layoutChanged(){
   view.repaint=true;
   geometry=null;
-  if(!view.active)return;
-  docEl.parentElement.classList.add('reflowing');
-  clearTimeout(reflowTimer);
-  if(view.entry)return;
-  if(tokenSpans.size<500){scheduleRepaint();return}
-  reflowTimer=setTimeout(()=>{reflowTimer=0;scheduleRepaint()},72);
+  // Leave the last complete paint in place. During entry the paper is
+  // transformed; only measure its final, unscaled bounds.
+  if(view.active && !view.entry)scheduleRepaint();
 }
 view.reflow=layoutChanged;
 view.settled=()=>{if(view.repaint)scheduleRepaint()};
 document.fonts?.addEventListener('loadingdone',layoutChanged,{signal:view.signal});
-for(const event of ['resize','orientationchange','pageshow'])view.listen(window,event,layoutChanged);
-if(window.visualViewport)view.listen(visualViewport,'resize',layoutChanged);
+view.listen(window,'pageshow',e=>{if(e.persisted)layoutChanged()});
+// Observe the text box, not the browser chrome. Panning the visual
+// viewport and resizing an unrelated panel should not invalidate glyphs.
+if(typeof ResizeObserver==='undefined')view.listen(window,'resize',layoutChanged);
 if(typeof ResizeObserver!=='undefined'){
   const sizes=new ResizeObserver(([entry])=>{
     if(!view.active || !entry.contentRect.width)return;
     const r=entry.contentRect;
-    if(!observedSize || r.width!==observedSize.width || r.height!==observedSize.height)layoutChanged();
+    const previous=observedSize;
     observedSize=r;
+    if(previous && r.width===previous.width && r.height===previous.height)return;
+    // ResizeObserver runs after layout but before paint. Flush here so a
+    // line wrap and its highlights hit the screen together.
+    if(!previous && geometry && !view.repaint)return;
+    cancelAnimationFrame(paintFrame);
+    paintFrame=0;
+    repaintMarks();
   });
   sizes.observe(docEl);
   view.signal.addEventListener('abort',()=>{
-    sizes.disconnect();cancelAnimationFrame(paintFrame);clearTimeout(reflowTimer);
+    sizes.disconnect();cancelAnimationFrame(paintFrame);
   },{once:true});
 }
 
@@ -3151,11 +3171,10 @@ view.leave = () => {
     if(node)view.readAnchor={gi:lo,offset:node.getBoundingClientRect().top-y};
   }
   view.docSize=[docEl.offsetWidth,docEl.offsetHeight,getComputedStyle(docEl).fontSize];
-  if(paintFrame || reflowTimer){
+  if(paintFrame){
     view.repaint=true;
     cancelAnimationFrame(paintFrame);
-    clearTimeout(reflowTimer);
-    paintFrame=reflowTimer=0;
+    paintFrame=0;
   }
   clearTimeout(draftTimer);
   mixLight();

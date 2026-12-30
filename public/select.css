@@ -699,7 +699,7 @@ dialog::backdrop { background: rgba(40,32,24,.35); }
   .picker-result { padding: 6px 0; }
 }
 
-.doc-wrap.reflowing :is(.hl-layer,.band-layer){visibility:hidden}
+@media (prefers-reduced-motion:reduce) { .band {animation:none} }
 #paper .loading-text {pointer-events:none}
 
 

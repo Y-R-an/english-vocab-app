@@ -230,7 +230,7 @@ function show(view, source, initial=false) {
     view.drawer.activate();
   }
   if(initial)mountPageNav({active:view.id});
-  if(view.id!=='sheet' && !view.maskMounted){
+  if(!view.maskMounted){
     mountToolbarMask(view);
     view.maskMounted=true;
   }

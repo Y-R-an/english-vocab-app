@@ -70,6 +70,19 @@ try{
     assert.ok(errors.length>0 && !errors.some(Boolean));
   }
   await checkLayout();
+  // A viewport event can arrive on every frame while Safari moves its UI.
+  assert.ok(await run(`(async()=>{
+    const band=document.querySelector('.band'),path=document.querySelector('.sent-svg path');
+    for(let i=0;i<12;i++){
+      dispatchEvent(new Event('resize'));
+      if(getComputedStyle(document.getElementById('hl')).visibility!=='visible')return false;
+      await new Promise(requestAnimationFrame);
+    }
+    return band?.isConnected && path?.isConnected;
+  })()`));
+  const hiddenGrip=()=>run("getComputedStyle(document.getElementById('reading-divider'),'::before').opacity==='0'");
+  await wait(hiddenGrip);
+  assert.ok(await run("getComputedStyle(document.getElementById('pagenav'),'::before').backgroundColor.includes('0.68')"));
   const open=()=>run("document.querySelectorAll('#rail-scroll [data-actions]').length");
   assert.equal(await open(),0);
   await gesture('#words .w',[[2,1]]);
@@ -86,6 +99,7 @@ try{
   assert.ok(await ratio()<initial);
   await gesture('#reading-divider',[[20,0],[110,0]]);
   assert.ok(await ratio()>=initial);
+  await wait(hiddenGrip);
   await checkLayout();
   await gesture('#pagenav',[[0,-20],[0,-70],[0,-115]]);
   assert.ok(await run("document.querySelector('.tool-strip').scrollTop>0"));
