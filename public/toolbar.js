@@ -1,7 +1,7 @@
 import {advanceSpring,springCurve} from './spring.js';
 // One layout owner for all views. Actions retain their original DOM and handlers.
 const root = document.documentElement;
-let bar, active, frame;
+let bar, strip, active, frame;
 const coarse = matchMedia('(pointer:coarse)');
 const groups = [
   ['global','.tool-global','.hist-toggle,.pagenav-home'],
@@ -9,6 +9,7 @@ const groups = [
   ['actions','.dock,.act-dock','.dock-face,.dock-btn,.act-pill,.token-face'],
 ];
 const gap=10;
+function pixels(style,name){return parseFloat(style.getPropertyValue(name)) || 0}
 function place(){
   if(!active)return;
   const {button,panel}=active;
@@ -16,8 +17,11 @@ function place(){
   const bounds=bar.getBoundingClientRect(), anchor=button.getBoundingClientRect();
   const side=root.dataset.tools==='side';
   const vp=window.visualViewport;
-  const left=(vp?.offsetLeft||0)+8, top=(vp?.offsetTop||0)+8;
-  const right=left+(vp?.width||innerWidth)-16, bottom=top+(vp?.height||innerHeight)-16;
+  const style=getComputedStyle(bar);
+  const xMin=vp?.offsetLeft||0,yMin=vp?.offsetTop||0;
+  const left=xMin+8+pixels(style,'--safe-l'),top=yMin+8+pixels(style,'--safe-t');
+  const right=xMin+(vp?.width||innerWidth)-8-pixels(style,'--safe-r');
+  const bottom=yMin+(vp?.height||innerHeight)-8-pixels(style,'--safe-b');
   const x0=side?Math.max(left,bounds.right+gap):left;
   const y1=side?bottom:Math.min(bottom,bounds.top-gap);
   panel.style.setProperty('--pop-w',Math.max(0,right-x0)+'px');
@@ -66,7 +70,7 @@ function align(mode){
   // Measure at rest, then move each group around the capsule's common centre.
   const morph=bar.hasAttribute('data-morph');
   if(morph)bar.removeAttribute('data-morph');
-  const hosts=[...bar.querySelectorAll(':scope > [data-group]:not([hidden])')];
+  const hosts=[...strip.querySelectorAll(':scope > [data-group]:not([hidden])')];
   const boxes=hosts.map(el=>el.getBoundingClientRect());
   const selected=bar.querySelector('[aria-current=page]').getBoundingClientRect();
   function centre(el,x,y){
@@ -77,16 +81,16 @@ function align(mode){
   function move(el,x,y){
     // Absolute decorations already carry their destination in transform.
     // Scale that translation around the bar centre exactly once.
-    centre(el,b.left,b.top);
+    centre(el,b.left-strip.scrollLeft,b.top);
     el.style.transitionDuration=lastMode===mode?'':'0s';
-    el.style.transform='translate3d('+(x-b.left)+'px,'+(y-b.top)+'px,0) translate(-50%,-50%)';
+    el.style.transform='translate3d('+(x-b.left+strip.scrollLeft)+'px,'+(y-b.top)+'px,0) translate(-50%,-50%)';
   }
   move(cursor,selected.left+selected.width/2,selected.top+selected.height/2);
   dividers.forEach((line,i)=>{
     const first=boxes[i], second=boxes[i+1];
     line.hidden=!second;
     if(!second)return;
-    const across=mode==='side'||(mode==='split' && i===1);
+    const across=mode==='side';
     line.classList.toggle('across',across);
     if(across)move(line,b.left+b.width/2,(first.bottom+second.top)/2);
     else move(line,(first.right+second.left)/2,first.top+first.height/2);
@@ -121,28 +125,29 @@ function layout(){
     return buttons.length;
   });
   const style=getComputedStyle(bar);
-  const unit=name=>parseFloat(style.getPropertyValue(name));
+  const unit=name=>pixels(style,name);
   const side=innerWidth>innerHeight;
   const available=innerHeight-unit('--safe-t')-unit('--safe-b')-16;
-  const size=side?Math.min(44,Math.max(24,Math.floor((available-68)/9))):44;
+  const spacing=unit('--tool-gap'), pad=unit('--tool-pad'), divider=unit('--group-gap');
+  // Fit the widest toolbar in the safe height. Include every inter-slot
+  // gap and both separators so switching pages never resizes the icons.
+  const slots=counts[0]+counts[1]+Math.max(4,counts[2]);
+  const reserved=2*pad+2*divider+(slots-3)*spacing;
+  const size=side?Math.min(44,Math.max(22,Math.floor((available-reserved)/slots))):44;
   bar.style.setProperty('--tool-size',size+'px');
-  const spacing=unit('--tool-gap'), pad=unit('--tool-pad');
+  const compact=side && innerHeight<=510;
+  const shift=compact ? (size+2*pad+unit('--paper-gap'))/2 : 30;
+  root.style.setProperty('--open-shift',shift+'px');
   const span=n=>n?size*n+spacing*(n-1):0;
   const lengths=counts.map(span);
   const [global,nav,actions]=lengths;
-  const divider=unit('--group-gap');
   const row=global+nav+actions+2*pad+divider*(lengths.filter(Boolean).length-1);
   const width=innerWidth-2*unit('--tool-edge')-unit('--safe-l')-unit('--safe-r');
-  // Reserve the widest action group (select has four buttons) for the
-  // breakpoint only. All steps keep the same bottom anchor and row count.
-  const sharedRow=global+nav+Math.max(actions,span(4))+2*pad+2*divider;
-  const split=!side && width<sharedRow;
-  const mode=side?'side':split?'split':'bottom';
-  // Keep both rows clear of the curved ends of the double-height capsule.
-  const length=split?Math.min(width,Math.max(global+divider+nav,actions)+2*pad+24):row;
+  const mode=side?'side':'bottom';
+  const length=side?row:Math.min(width,row);
   const oldLength=parseFloat(bar.style.getPropertyValue('--bar-length'));
   const changed=lastMode!==mode;
-  const moving=!changed && !split && oldLength!==length && !reduced.matches;
+  const moving=!changed && (side || row<=width) && oldLength!==length && !reduced.matches;
   const delta=moving?(bar.getBoundingClientRect()[side?'height':'width']-length)/2:0;
   if(changed || moving)meterMotion?.cancel();
   if(changed){
@@ -150,8 +155,8 @@ function layout(){
     root.dataset.tools=mode;
   }
   bar.style.setProperty('--bar-length',length+'px');
-  root.style.setProperty('--bar-height',(split?size*2+2*pad+divider:size+2*pad)+'px');
-  refreshMotion?.();
+  root.style.setProperty('--bar-height',(size+2*pad)+'px');
+  refreshMotion?.(shift);
   align(mode);
   if(changed)bar.style.removeProperty('transition');
   // The last button follows the moving cap while the other actions fade in.
@@ -194,8 +199,7 @@ function mountAutoHide(nav){
   const breadth=springAxis(.31,.20,.37,.16);
   const paper=springAxis(.44,.15,.46,.14);
   const axes=[length,breadth,paper];
-  const shift=30;
-  nav.style.setProperty('--open-shift',shift+'px');
+  let shift=30;
   function paint(){
     const t=Math.max(0,Math.min(1,(length.x-.30)/.65));
     nav.style.setProperty('--fold',1-length.x);
@@ -234,7 +238,8 @@ function mountAutoHide(nav){
     if(active)place();
   }
   const paperObserver=new ResizeObserver(anchor);
-  refreshMotion=()=>{
+  refreshMotion=(distance=shift)=>{
+    shift=distance;
     const next=document.querySelector('body > #stage,body > .scroll,body > .preview-surface');
     if(next!==panel){
       paperObserver.disconnect();
@@ -248,6 +253,7 @@ function mountAutoHide(nav){
   function collapse(){
     clearTimeout(timer);
     if(!target || active || document.querySelector('#folio-guide[open]'))return;
+    if(lastMode==='bottom')align(lastMode);
     root.setAttribute('data-tools-idle','');
     spring(0);
   }
@@ -349,6 +355,12 @@ export function mountToolbar(nav,dock){
   nav.setAttribute('aria-label','学习工作区');
   dividers=[decorate('tool-divider'),decorate('tool-divider')].reverse();
   cursor=decorate('tool-cursor');
+  // Only the strip scrolls. The capsule and popovers stay viewport anchored.
+  strip=document.createElement('div');
+  strip.className='tool-strip';
+  strip.append(...nav.childNodes);
+  nav.append(strip);
+  strip.addEventListener('scroll',()=>{if(active)place()},{passive:true});
   mountAutoHide(nav);
   layout();
 

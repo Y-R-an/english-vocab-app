@@ -83,6 +83,9 @@ body > :is(.dock,.act-dock) {display:none}
     html[data-tools=bottom] body:not(.print-a4) #pagenav {transition:width 320ms var(--tool-ease)}
   }
   #pagenav {
+    /* Resolve the slot dimensions here, after the bar has its fitted size. */
+    --dock-size:var(--tool-size);
+    --paper-gap:12px;
     --shrink-x:calc(var(--fold,0) * 6 / 7);
     --shrink-y:calc(var(--narrow,0) * 6 / 7);
     --drift-x:0px;
@@ -90,7 +93,6 @@ body > :is(.dock,.act-dock) {display:none}
   }
   html[data-tools=side] body:not(.print-a4) #pagenav {
     --bar-width:calc(var(--tool-size) + 2 * var(--tool-pad));
-    --paper-gap:12px;
     left:calc(var(--paper-left) + var(--open-shift) - var(--paper-gap) - var(--bar-width));
     --shrink-x:calc(var(--narrow,0) * 6 / 7);
     --shrink-y:calc(var(--fold,0) * 6 / 7);
@@ -99,7 +101,7 @@ body > :is(.dock,.act-dock) {display:none}
     --drift-y:0px;
   }
   /* Keep the outer hit area and fixed popover anchors independent of the spring. */
-  #pagenav[data-morph]:not(:has([data-shown])) > :is([data-group],.tool-cursor,.tool-divider) {
+  #pagenav[data-morph]:not(:has([data-shown])) .tool-strip > :is([data-group],.tool-cursor,.tool-divider) {
     translate:calc(var(--dx,0px) * var(--shrink-x) + var(--drift-x))
               calc(var(--dy,0px) * var(--shrink-y) + var(--drift-y));
     scale:calc(1 - var(--shrink-x)) calc(1 - var(--shrink-y));
@@ -111,13 +113,13 @@ body > :is(.dock,.act-dock) {display:none}
     transform:translate(var(--drift-x),var(--drift-y)) scale(calc(1 - var(--shrink-x)),calc(1 - var(--shrink-y)));
     border:1px solid var(--tool-line);transition:background-color 250ms,box-shadow 250ms;
   }
-  #pagenav > [data-group]:not([hidden]) {
+  #pagenav .tool-strip > [data-group]:not([hidden]) {
     position:relative!important;inset:auto!important;margin:0!important;
     display:flex;flex-direction:column;align-items:center;justify-content:center;
     width:max-content!important;height:max-content;gap:var(--tool-gap);padding:0;
     visibility:visible;pointer-events:auto;transform:none;
   }
-  #pagenav > [data-group][hidden] {display:none!important}
+  #pagenav .tool-strip > [data-group][hidden] {display:none!important}
   #pagenav .tool-global {align-self:start}
   #pagenav [data-group=actions] {align-self:end}
   #pagenav .pagenav-steps::before,#pagenav .pagenav-steps::after {display:none}
@@ -127,7 +129,6 @@ body > :is(.dock,.act-dock) {display:none}
   }
   #pagenav .tool-divider {width:1px;height:28px;background:rgba(50,50,50,.19);border-radius:1px}
   #pagenav .tool-divider.across {width:28px;height:1px}
-  html[data-tools=split] #pagenav .tool-divider.across {width:60%}
   #pagenav .tool-cursor {
     width:var(--tool-size);height:var(--tool-size);border-radius:50%;
     background:#ffffff52;box-shadow:var(--press);
@@ -173,25 +174,28 @@ body > :is(.dock,.act-dock) {display:none}
   html[data-tools=side] body:not(.print-a4) > :is(#stage,.scroll,.preview-surface) {
     max-width:calc(100vw - 2 * var(--side-inset));
   }
-  html:is([data-tools=bottom],[data-tools=split]) body:not(.print-a4) {
+  html[data-tools=bottom] body:not(.print-a4) {
     --corner-direction:row;
     --frame-height:calc(100dvh - var(--frame-top) - var(--bar-height) - var(--safe-b) - 22px);
   }
-  html:is([data-tools=bottom],[data-tools=split]) body:not(.print-a4) #pagenav {
+  html[data-tools=bottom] body:not(.print-a4) #pagenav {
     inset:auto calc(var(--safe-r) + var(--tool-edge)) calc(10px + var(--safe-b)) calc(var(--safe-l) + var(--tool-edge));
     margin:0 auto;width:var(--bar-length);
     height:var(--bar-height);grid-template-rows:var(--tool-size);
     grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:max-content;justify-content:start;
   }
-  html:not([data-tools=side]) #pagenav > [data-group] {flex-direction:row}
+  html:not([data-tools=side]) #pagenav .tool-strip > [data-group] {flex-direction:row}
   html:not([data-tools=side]) #pagenav .tool-global {justify-self:start}
   html:not([data-tools=side]) #pagenav [data-group=actions] {justify-self:end}
-  html[data-tools=split] body:not(.print-a4) #pagenav {
-    --tool-radius:calc(var(--tool-size) / 2 + var(--tool-pad));
-    grid-auto-flow:row;grid-template-columns:max-content max-content;
-    justify-content:center;grid-template-rows:repeat(2,var(--tool-size));
+  #pagenav .tool-strip {display:contents}
+  html[data-tools=bottom] #pagenav .tool-strip {
+    position:absolute;inset:0;display:flex;gap:var(--group-gap);
+    padding:var(--tool-pad);border-radius:inherit;box-sizing:border-box;
+    overflow-x:auto;overflow-y:hidden;scrollbar-width:none;overscroll-behavior-x:contain;
+    scroll-padding-inline:var(--tool-pad);
   }
-  html[data-tools=split] #pagenav [data-group=actions] {grid-column:1/-1;justify-self:center}
+  #pagenav .tool-strip::-webkit-scrollbar {display:none}
+  #pagenav .tool-strip > [data-group] {flex:none}
   /* Popovers use fixed viewport coordinates, regardless of which row owns the button. */
   body .tool-pop {
     position:fixed!important; inset:var(--pop-y) auto auto var(--pop-x)!important;
@@ -383,13 +387,15 @@ html[data-theme=dark] #folio-guide {--gd-ink:#faf7ee;--gd-soft:#c5bfb4;--gd-tint
 #reading-divider { display:none }
 @media screen {
   html[data-tools] body:is(.flow-select,.flow-exam,.flow-sheet):not(.print-a4) {
-    --frame-top: clamp(12px, 3.2dvh, 40px);
-    --frame-height: calc(100dvh - 2 * var(--frame-top));
-    --handle-center:calc(var(--frame-top) + var(--safe-b) + 24px);
+    --frame-margin:clamp(12px,3.2dvh,40px);
+    --frame-top:max(var(--frame-margin),calc(var(--safe-t) + 4px));
+    --frame-bottom:max(var(--frame-margin),calc(var(--safe-b) + 4px));
+    --frame-height:calc(100dvh - var(--frame-top) - var(--frame-bottom));
+    --handle-center:calc(var(--frame-bottom) + 24px);
     --float-clearance: calc(var(--bar-height) + var(--safe-b) + 28px);
   }
   html[data-tools]:not([data-tools=side]) body:is(.flow-select,.flow-exam,.flow-sheet):not(.print-a4) #pagenav {
-    --bar-inset: calc(var(--frame-top) + var(--safe-b) + 12px);
+    --bar-inset: calc(var(--frame-bottom) + 12px);
     bottom: var(--bar-inset);
   }
   /* 允许最后一行滚过悬浮栏，纸面和滚动区域延伸到栏后。 */
@@ -493,7 +499,7 @@ html[data-theme=dark] #folio-guide {--gd-ink:#faf7ee;--gd-soft:#c5bfb4;--gd-tint
     left:calc(var(--paper-left) - 44px); top:calc(50% + (var(--safe-t) - var(--safe-b)) / 2); bottom:auto;
     width:44px; height:112px; transform:translateY(-50%);
   }
-  #pagenav > :is([data-group],.tool-cursor,.tool-divider) {opacity:var(--icons,1)}
+  #pagenav .tool-strip > :is([data-group],.tool-cursor,.tool-divider) {opacity:var(--icons,1)}
   html[data-tools-idle] #pagenav::before {background:rgb(255 255 255 / .54)}
   html[data-tools-idle] #pagenav,html[data-tools-idle] #pagenav * {pointer-events:none!important}
   html[data-tools-idle] #pagenav::before {box-shadow:0 4px 16px #0003,0 10px 36px #0002}
@@ -539,6 +545,7 @@ html[data-theme=dark] #folio-guide {--gd-ink:#faf7ee;--gd-soft:#c5bfb4;--gd-tint
 
 @media screen {
   #pagenav, #pagenav [data-tool] {touch-action:none}
+  html[data-tools=bottom] #pagenav,html[data-tools=bottom] #pagenav [data-tool] {touch-action:pan-x pinch-zoom}
 }
 
 /* During a page spring only the front sheet carries live document content. */
@@ -550,4 +557,19 @@ html[data-theme=dark] #folio-guide {--gd-ink:#faf7ee;--gd-soft:#c5bfb4;--gd-tint
     box-shadow:0 3px 9px #0000000a,0 14px 36px #00000014;
   }
   #fold-paper + #stage #rail::before {visibility:hidden}
+}
+
+
+/* The canvas fills the full viewport. Only controls and paper need insets. */
+@media screen and (orientation:landscape) and (max-height:510px) {
+  #pagenav {--tool-gap:2px;--group-gap:10px;--tool-pad:4px;--paper-gap:9px}
+  html[data-tools=side] body:not(.print-a4) {
+    --side-inset:calc(max(var(--safe-l),var(--safe-r)) + var(--open-shift) + 8px);
+  }
+  #pagenav .token-meter .token-face strong {
+    font-size:min(var(--amount-size,12px),calc(var(--tool-size) * .31));
+    letter-spacing:-.02em;
+  }
+  #pagenav .token-currency {font-size:min(9px,calc(var(--tool-size) * .26))}
+  #pagenav .dock-badge {font-size:9px;min-width:14px;height:14px;line-height:14px;padding:0 3px}
 }

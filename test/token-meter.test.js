@@ -117,7 +117,9 @@ test('三个工作页面的工具在竖屏及上下分栏时横排，弹层向�
 test('三个页面的工具组只在共享导航中显示', async () => {
   const css = await readFile(new URL('../public/toolbar.css', import.meta.url), 'utf8');
   assert.match(css, /body > :is\(\.dock,\.act-dock\) \{display:none/);
-  assert.match(css, /#pagenav > \[data-group\]:not\(\[hidden\]\)[^}]*display:flex/);
+  assert.match(css, /#pagenav \.tool-strip > \[data-group\]:not\(\[hidden\]\)[^}]*display:flex/);
+  assert.match(css, /html\[data-tools=bottom\] #pagenav \.tool-strip \{[^}]*overflow-x:auto/);
+  assert.match(css, /html\[data-tools=bottom\] #pagenav \[data-tool\] \{touch-action:pan-x/);
   for(const page of ['select','exam','sheet']){
     const html = await readFile(new URL('../public/'+page+'.html', import.meta.url), 'utf8');
     assert.match(html, /class="workspace-start" role="status"/);
