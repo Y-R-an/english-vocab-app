@@ -71,9 +71,12 @@ test('学科链接与图标由配置生成', () => {
 });
 
 test('首页进入英语选词台，不显示学科选择', async () => {
-  const html = await read('index.html');
-  assert.match(html, /url=\/public\/select\.html"/);
-  assert.doesNotMatch(html, /subjects|home\.js/);
+  const html = await read('public/select.html');
+  for(const path of ['index.html', 'public/home.html']) {
+    assert.equal(await read(path), html);
+  }
+  assert.match(html, /id="stage"/);
+  assert.doesNotMatch(html, /http-equiv="refresh"|subjects|home\.js/i);
 });
 
 test('十学科工作台共用壳，英语保留原有功能入口', async () => {

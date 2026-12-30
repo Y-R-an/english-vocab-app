@@ -137,39 +137,73 @@ function mountEdges(view, el) {
   schedule();
 }
 
-// Match the actual capsule, including the two-row mobile layout. Scrolling
-// moves content inside the masked boxes and needs no geometry updates.
+// Rasterize the small feathered silhouette once per size, independent of
+// scroll position. A two-row toolbar has straight sides between its corners.
+const feather=16;
+let footprint;
+function toolbarCutout(width,height,radius){
+  const key=[width,height,radius].join('/');
+  if(footprint?.key===key)return footprint;
+  const canvas=document.createElement('canvas');
+  canvas.width=Math.ceil(width+2*feather);
+  canvas.height=Math.ceil(height+2*feather);
+  const ctx=canvas.getContext('2d');
+  for(let d=feather;d>=2;d--){
+    const x=feather-d,w=width+2*d,h=height+2*d,r=radius+d;
+    ctx.beginPath();
+    ctx.moveTo(x+r,x);
+    ctx.arcTo(x+w,x,x+w,x+h,r);
+    ctx.arcTo(x+w,x+h,x,x+h,r);
+    ctx.arcTo(x,x+h,x,x,r);
+    ctx.arcTo(x,x,x+w,x,r);
+    ctx.closePath();
+    ctx.globalAlpha=1/(d-1);
+    ctx.fill();
+  }
+  return footprint={key,image:'url("'+canvas.toDataURL()+'")',size:canvas.width+'px '+canvas.height+'px'};
+}
+
 function mountToolbarMask(view) {
   const bar=document.getElementById('pagenav');
+  let frame=0;
   function update(){
     if(!view.active)return;
-    const b=bar.getBoundingClientRect();
-    const radius=b.height/2;
-    const boxes=view.scrollers.map(el=>el.getBoundingClientRect());
+    const side=document.documentElement.dataset.tools==='side';
+    const b=side?null:bar.getBoundingClientRect();
+    const radius=b && Math.min(b.width/2,b.height/2,parseFloat(getComputedStyle(bar).borderTopLeftRadius));
+    const boxes=view.scrollers.map(el=>b && el.getBoundingClientRect());
     view.scrollers.forEach((el,i)=>{
       const box=boxes[i];
-      const overlaps=document.documentElement.dataset.tools!=='side' && box.width && b.width && box.right>b.left-20 && box.left<b.right+20 &&
-        box.bottom>b.top-20 && box.top<b.bottom+20;
+      const overlaps=box && box.width && box.height && b.width && b.height &&
+        box.right>b.left-feather && box.left<b.right+feather &&
+        box.bottom>b.top-feather && box.top<b.bottom+feather;
       el.toggleAttribute('data-toolbar-mask',!!overlaps);
       if(!overlaps)return;
-      const lengths={
-        radius, left:b.left+radius-box.left, right:b.right-radius-box.left,
-        y:b.top+radius-box.top, span:b.width-b.height
+      const shape=toolbarCutout(b.width,b.height,radius);
+      const set=(key,value)=>{
+        if(el.style.getPropertyValue(key)!==value)el.style.setProperty(key,value);
       };
-      for(const [key,length] of Object.entries(lengths)){
-        const name='--cap-'+key;
-        if(el.style.getPropertyValue(name)!==length+'px')el.style.setProperty(name,length+'px');
-      }
+      set('--bar-cutout',shape.image);
+      set('--bar-cutout-size',shape.size);
+      set('--bar-cutout-position',(b.left-box.left-feather)+'px '+(b.top-box.top-feather)+'px');
     });
   }
+  function schedule(){
+    if(!frame)frame=requestAnimationFrame(()=>{frame=0;update()});
+  }
+  // Safari can move a fixed bar without resizing its scroll container.
   const resize=new ResizeObserver(update);
   for(const el of [bar,...view.scrollers])resize.observe(el);
-  view.listen(window,'resize',update);
-  view.listen(window,'folio-view',update);
+  for(const event of ['resize','pageshow','folio-view'])view.listen(window,event,schedule);
+  if(window.visualViewport){
+    view.listen(visualViewport,'resize',schedule);
+    view.listen(visualViewport,'scroll',schedule);
+  }
   view.listen(document,'transitionend',e=>{
-    if(e.propertyName==='transform' && e.target.matches('#paper,#rail,.preview-surface,.flow-exam .scroll'))update();
+    if(e.target===bar || e.target.matches('#paper,#rail,.preview-surface,.flow-exam .scroll'))schedule();
   });
-  view.signal.addEventListener('abort',()=>resize.disconnect(),{once:true});
+  view.refreshMask=schedule;
+  view.signal.addEventListener('abort',()=>{resize.disconnect();cancelAnimationFrame(frame)},{once:true});
 }
 
 function show(view, source, initial=false) {
@@ -299,6 +333,7 @@ function enterPage(from){
     window.removeEventListener('resize',cancel);
     back?.remove();
     for(const animation of animations)animation.cancel();
+    view.refreshMask?.();
   }
   view.entry={cancel};
   window.addEventListener('resize',cancel,{once:true});

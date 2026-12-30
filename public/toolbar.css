@@ -187,6 +187,7 @@ body > :is(.dock,.act-dock) {display:none}
   html:not([data-tools=side]) #pagenav .tool-global {justify-self:start}
   html:not([data-tools=side]) #pagenav [data-group=actions] {justify-self:end}
   html[data-tools=split] body:not(.print-a4) #pagenav {
+    --tool-radius:calc(var(--tool-size) / 2 + var(--tool-pad));
     grid-auto-flow:row;grid-template-columns:max-content max-content;
     justify-content:center;grid-template-rows:repeat(2,var(--tool-size));
   }
@@ -464,24 +465,17 @@ html[data-theme=dark] #folio-guide {--gd-ink:#faf7ee;--gd-soft:#c5bfb4;--gd-tint
 }
 @media print { .divider-paper {display:none} }
 
-/* Subtract two soft circular caps and the connecting strip from the existing
-   edge fade. Only ink and highlights disappear, leaving both papers intact. */
+/* The second mask is the measured footprint of the floating toolbar.
+   Only the scrolling ink is cut out, never the paper or its shadow. */
 @media screen {
   html:not([data-tools-idle]) body:not(.print-a4) [data-toolbar-mask] {
-    --core:calc(var(--cap-radius) + 2px);
-    --outer:calc(var(--cap-radius) + 18px);
-    --diameter:calc(2 * var(--outer));
-    --cap-stops:black var(--core),transparent var(--outer);
-    --strip-mask:linear-gradient(transparent,black 16px,black calc(100% - 16px),transparent);
-    mask-image:var(--edge-gradient),radial-gradient(circle at right center,var(--cap-stops)),
-      radial-gradient(circle at left center,var(--cap-stops)),var(--strip-mask);
-    mask-size:100% 100%,var(--outer) var(--diameter),var(--outer) var(--diameter),var(--cap-span) var(--diameter);
-    --cut-top:calc(var(--cap-y) - var(--outer));
-    mask-position:0 0,calc(var(--cap-left) - var(--outer)) var(--cut-top),
-      var(--cap-right) var(--cut-top),var(--cap-left) var(--cut-top);
+    -webkit-mask-image:var(--edge-gradient),var(--bar-cutout);
+    mask-image:var(--edge-gradient),var(--bar-cutout);
+    mask-size:100% 100%,var(--bar-cutout-size);
+    mask-position:0 0,var(--bar-cutout-position);
     mask-repeat:no-repeat;
-    -webkit-mask-composite:source-out,source-over,source-over,source-over;
-    mask-composite:subtract,add,add,add;
+    -webkit-mask-composite:source-out;
+    mask-composite:subtract;
   }
 }
 

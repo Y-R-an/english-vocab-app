@@ -57,6 +57,7 @@ function mountDivider(){
     motion=null;
     animations.forEach(a=>a.cancel());
     layer.remove();
+    view.refreshMask?.();
   }
   // Stretch only a temporary paper backing. A transform on the text itself
   // would invalidate the Range rectangles used for word highlights.

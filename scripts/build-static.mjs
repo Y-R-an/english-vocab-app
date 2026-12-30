@@ -9,10 +9,14 @@ const deploy = join(root, 'deploy', 'static');
 await rm(out, { recursive: true, force: true });
 await mkdir(out, { recursive: true });
 
-for (const f of ['index.html', 'manifest.webmanifest', 'sw.js']) {
+for (const f of ['manifest.webmanifest', 'sw.js']) {
   await cp(join(root, f), join(out, f));
 }
 await cp(join(root, 'public'), join(out, 'public'), { recursive: true });
+// All entry URLs serve the workspace directly, including existing bookmarks.
+for (const entry of ['index.html', 'public/home.html']) {
+  await cp(join(root, 'public/select.html'), join(out, entry));
+}
 await cp(join(root, 'src'), join(out, 'src'), { recursive: true });
 
 // 每个学科一个真实目录，静态托管下直接访问 /subject/<id>/ 与刷新都能拿到壳。
