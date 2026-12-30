@@ -1,6 +1,8 @@
+@import url("/public/vendor/noto-serif-sc/400.css");
+
 :root {
   --ink: #23211d;
-  --sheet-song: "Songti SC", "Source Han Serif SC", "Noto Serif CJK SC", "Noto Serif SC", SimSun, serif;
+  --sheet-song: "Songti SC", "Source Han Serif SC", "Noto Serif CJK SC", "Noto Serif SC", SimSun, "Folio Song", serif;
   --muted: #8b8377;
   --hair: rgba(0, 0, 0, .13);
   --paper: #fbf9f4;

@@ -1,5 +1,5 @@
 // Folio 的 PWA service worker：外壳立即装好；词库在后台补，API 永不走缓存。
-const CACHE = 'evs-pwa-v118';
+const CACHE = 'evs-pwa-v119';
 const SHELL = [
   '/public/spring.js','/public/guide.js','/public/vocabulary.js','/public/approval.js','/public/workspace.js','/public/toolbar.js','/public/toolbar.css',
   '/public/ambient.js','/public/light-field.js','/public/ledger.js','/public/custom.js','/public/reading.js',
@@ -11,7 +11,7 @@ const SHELL = [
   '/public/notice.js', '/public/freq-sources.js', '/public/sheet-settings.js', '/public/watermark.js',
   '/public/select.html', '/public/select.css', '/public/select.js', '/public/source-editor.js',
   '/public/exam.html', '/public/exam.css', '/public/exam.js', '/src/exam-model.js',
-  '/public/sheet.html', '/public/sheet.css', '/public/sheet.js',
+  '/public/sheet.html', '/public/sheet.css', '/public/vendor/noto-serif-sc/400.css', '/public/sheet.js',
   '/public/ai.html', '/public/ai.css', '/public/ai.js', '/public/ai-config.js',
   '/public/account.js', '/public/account.css',
   '/public/history.css', '/public/history-drawer.js', '/public/local-history.js',
@@ -133,7 +133,7 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(staleWhileRevalidate(req));
     return;
   }
-  if (/\.(png|jpg|jpeg|webp|gif|svg|ico)$/i.test(url.pathname) || url.pathname.startsWith('/public/vendor/kuromoji/dict/')) {
+  if (/\.(png|jpg|jpeg|webp|gif|svg|ico|woff2)$/i.test(url.pathname) || url.pathname.startsWith('/public/vendor/kuromoji/dict/')) {
     event.respondWith(cacheFirst(req));
     return;
   }
